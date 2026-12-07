@@ -12,19 +12,25 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Divider
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -36,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -252,99 +259,138 @@ private fun NixdeckDiscoveryScreen() {
         }
     }
 
-    Scaffold(modifier = Modifier.fillMaxSize()) { contentPadding ->
+    val pairedMachines = knownMachines.values
+        .filter { pairedTokens.containsKey(it.address) }
+        .sortedBy { it.name }
+    val otherMachines = knownMachines.values
+        .filterNot { pairedTokens.containsKey(it.address) }
+        .sortedBy { it.name }
+    val scanning = state is DiscoveryState.CheckingPaired || state is DiscoveryState.Searching
+    val selectedMachine = selectedDeviceKey?.let(knownMachines::get)
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        topBar = {
+            Surface(
+                modifier = Modifier.windowInsetsPadding(WindowInsets.statusBars),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 2.dp,
+            ) {
+                Text(
+                    "Nixdeck",
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
+                    style = MaterialTheme.typography.titleLarge,
+                )
+            }
+        },
+    ) { contentPadding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(contentPadding)
-                .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.fillMaxSize().padding(contentPadding),
         ) {
-            Text("Nixdeck", style = MaterialTheme.typography.headlineMedium)
-            Text(
-                "Computers running Nixdeck on your Wi-Fi network",
-                style = MaterialTheme.typography.bodyLarge,
-            )
-            when (val current = state) {
-                DiscoveryState.CheckingPaired -> {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        CircularProgressIndicator()
-                        Text("Checking paired devices…")
-                    }
-                    knownMachines.values.sortedBy { it.name }.forEach { machine ->
-                        DeviceSummary(machine)
-                    }
-                }
-                DiscoveryState.Searching -> {
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        CircularProgressIndicator()
-                        Text("Searching for five seconds…")
-                    }
-                    if (knownMachines.isNotEmpty()) {
-                        Text("Previously seen devices")
-                        knownMachines.values.sortedBy { it.name }.forEach { machine ->
-                            DeviceSummary(machine)
+            if (scanning) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            if (selectedMachine != null) {
+                LazyColumn(
+                    modifier = Modifier.weight(1f).padding(horizontal = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { selectedDeviceKey = null }) { Text("← Devices") }
+                            Text(selectedMachine.name, style = MaterialTheme.typography.titleLarge)
                         }
                     }
-                }
-                is DiscoveryState.Failed -> {
-                    Text(current.message)
-                    knownMachines.values.sortedBy { it.name }.forEach { machine ->
-                        DeviceSummary(machine)
+                    item {
+                        MachineCard(
+                            machine = selectedMachine,
+                            paired = pairedTokens.containsKey(selectedMachine.address),
+                            commands = commandNames[selectedMachine.address].orEmpty(),
+                            runningCommand = runningCommands[selectedMachine.address],
+                            error = commandErrors[selectedMachine.address],
+                            onRun = { command -> runCommand(selectedMachine, command) },
+                        )
                     }
-                }
-                is DiscoveryState.Found -> {
-                    val selectedMachine = selectedDeviceKey?.let(knownMachines::get)
-                    if (selectedMachine != null) {
-                        LazyColumn(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                    if (pairedTokens.containsKey(selectedMachine.address)) {
+                        Button(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
+                            enabled = unpairingHost != selectedMachine.address,
+                            onClick = { unpairMachine(selectedMachine) },
                         ) {
-                            item {
-                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    TextButton(onClick = { selectedDeviceKey = null }) { Text("← Devices") }
-                                    Text(selectedMachine.name, style = MaterialTheme.typography.titleLarge)
-                                }
-                            }
-                            item {
-                                MachineCard(
-                                    machine = selectedMachine,
-                                    paired = pairedTokens.containsKey(selectedMachine.address),
-                                    commands = commandNames[selectedMachine.address].orEmpty(),
-                                    runningCommand = runningCommands[selectedMachine.address],
-                                    error = commandErrors[selectedMachine.address],
-                                    unpairing = unpairingHost == selectedMachine.address,
-                                    onPair = { openPairing(selectedMachine) },
-                                    onRun = { command -> runCommand(selectedMachine, command) },
-                                    onUnpair = { unpairMachine(selectedMachine) },
-                                )
-                            }
+                            Text(if (unpairingHost == selectedMachine.address) "Unpairing…" else "Unpair")
                         }
-                    } else if (knownMachines.isEmpty()) {
-                        Text("No known computers yet. Scanning this network for Nixdeck computers.")
+                    } else if (selectedMachine.alive) {
+                        Button(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
+                            onClick = { openPairing(selectedMachine) },
+                        ) {
+                            Text("Pair")
+                        }
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                        horizontal = 24.dp,
+                        vertical = 16.dp,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item {
+                        Text("Paired devices", style = MaterialTheme.typography.titleMedium)
+                    }
+                    if (pairedMachines.isEmpty()) {
+                        item { Text("No paired devices yet.") }
                     } else {
-                        Text("Devices · ${current.machines.count { it.alive }} online")
-                        LazyColumn(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            items(knownMachines.values.sortedBy { it.name }, key = { deviceKey(it) }) { machine ->
-                                DeviceListCard(machine, pairedTokens.containsKey(machine.address)) {
-                                    selectedDeviceKey = deviceKey(machine)
-                                }
+                        items(pairedMachines, key = { deviceKey(it) }) { machine ->
+                            DeviceListCard(machine, paired = true) {
+                                selectedDeviceKey = deviceKey(machine)
+                            }
+                        }
+                    }
+                    item {
+                        Divider(modifier = Modifier.padding(vertical = 4.dp))
+                        Text("Network scan", style = MaterialTheme.typography.titleMedium)
+                        when (val current = state) {
+                            DiscoveryState.CheckingPaired -> Text("Checking paired devices…")
+                            DiscoveryState.Searching -> Text("Searching for Nixdeck devices…")
+                            is DiscoveryState.Failed -> Text(current.message)
+                            is DiscoveryState.Found -> Text("${current.machines.count { it.alive }} device(s) online")
+                        }
+                    }
+                    item {
+                        Text("Other devices", style = MaterialTheme.typography.titleMedium)
+                    }
+                    if (otherMachines.isEmpty()) {
+                        item {
+                            Text(
+                                if (scanning) "New devices will appear here."
+                                else "No other devices found.",
+                            )
+                        }
+                    } else {
+                        items(otherMachines, key = { deviceKey(it) }) { machine ->
+                            DeviceListCard(machine, paired = false) {
+                                selectedDeviceKey = deviceKey(machine)
                             }
                         }
                     }
                 }
             }
-            Button(onClick = {
-                if (Build.VERSION.SDK_INT >= 37 && !hasLanPermission) {
-                    permissionLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
-                } else {
-                    refreshKey++
+            if (selectedMachine == null) {
+                Button(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
+                    onClick = {
+                        if (Build.VERSION.SDK_INT >= 37 && !hasLanPermission) {
+                            permissionLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+                        } else {
+                            refreshKey++
+                        }
+                    },
+                ) {
+                    Text(if (hasLanPermission) "Scan again" else "Allow local network access")
                 }
-            }) {
-                Text(if (hasLanPermission) "Scan again" else "Allow local network access")
             }
         }
     }
@@ -406,10 +452,7 @@ private fun MachineCard(
     commands: List<String>,
     runningCommand: String?,
     error: String?,
-    unpairing: Boolean,
-    onPair: () -> Unit,
     onRun: (String) -> Unit,
-    onUnpair: () -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -432,11 +475,8 @@ private fun MachineCard(
                         style = MaterialTheme.typography.bodySmall)
                 }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                TextButton(enabled = !unpairing, onClick = onUnpair) {
-                    Text(if (unpairing) "Unpairing…" else "Unpair")
-                }
             } else if (machine.alive) {
-                Button(onClick = onPair) { Text("Pair") }
+                Text("Pair with this device to view and run its commands.")
             }
         }
     }
@@ -451,17 +491,6 @@ private fun DeviceListCard(machine: NixdeckMachine, paired: Boolean, onClick: ()
             Text("${if (machine.alive) "Online" else "Offline"} · MAC ${machine.macAddress}")
             if (paired) Text("Paired", color = MaterialTheme.colorScheme.primary)
             Text("Tap to open", style = MaterialTheme.typography.bodySmall)
-        }
-    }
-}
-
-@Composable
-private fun DeviceSummary(machine: NixdeckMachine) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(machine.name, style = MaterialTheme.typography.titleMedium)
-            Text("${machine.hostname} · ${machine.address}", style = MaterialTheme.typography.bodyMedium)
-            Text("${if (machine.alive) "Online" else "Offline"} · MAC ${machine.macAddress}")
         }
     }
 }
