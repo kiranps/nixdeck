@@ -28,7 +28,7 @@ struct PairRequest {
     code: String,
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 struct PairResponse {
     token: String,
 }
@@ -61,17 +61,26 @@ struct Announcement<'a> {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let name = env::var("NIXDECK_NAME").unwrap_or_else(|_| "Nixdeck computer".into());
-    let service_port = match env::var("NIXDECK_PORT") {
-        Ok(value) => {
-            let port: u16 = value.parse()?;
-            if !(5000..=9000).contains(&port) {
-                return Err("NIXDECK_PORT must be between 5000 and 9000".into());
+    if let Some(command) = env::args().nth(1) {
+        match command.as_str() {
+            "print-token" | "token" | "pairing-code" => {
+                let port = configured_service_port()?;
+                let body = local_get(port, "/pairing-code").await?;
+                let response: PairResponse = serde_json::from_str(&body)?;
+                println!("{}", response.token);
+                return Ok(());
             }
-            port
+            _ => return Err("usage: nixdeck [print-token]".into()),
         }
-        Err(_) => DEFAULT_SERVICE_PORT,
-    };
+    }
+
+    let service_port = configured_service_port()?;
+    if service_is_running(service_port).await {
+        println!("Nixdeck service is already running.");
+        return Ok(());
+    }
+
+    let name = env::var("NIXDECK_NAME").unwrap_or_else(|_| "Nixdeck computer".into());
     let hostname = env::var("HOSTNAME").unwrap_or_else(|_| "linux".into());
     let pair_code = pairing_code()?;
     let tokens_path = PathBuf::from(
@@ -87,7 +96,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         commands_path,
     });
 
-    let listener = TcpListener::bind(("0.0.0.0", service_port)).await?;
+    let listener = match TcpListener::bind(("0.0.0.0", service_port)).await {
+        Ok(listener) => listener,
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+            for _ in 0..10 {
+                if service_is_running(service_port).await {
+                    println!("Nixdeck service is already running.");
+                    return Ok(());
+                }
+                time::sleep(Duration::from_millis(100)).await;
+            }
+            return Err(error.into());
+        }
+        Err(error) => return Err(error.into()),
+    };
     let server_state = state.clone();
     tokio::spawn(async move {
         loop {
@@ -118,7 +140,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let destination = SocketAddr::from(([255, 255, 255, 255], DISCOVERY_PORT));
 
     println!("Announcing {name} on UDP port {DISCOVERY_PORT} (service port {service_port})");
-    println!("Pairing code: {pair_code}");
     let mut interval = time::interval(ANNOUNCE_INTERVAL);
     loop {
         interval.tick().await;
@@ -158,6 +179,57 @@ fn pairing_code() -> Result<String, std::io::Error> {
     File::open("/dev/urandom")?.read_exact(&mut random)?;
     let value = u32::from_ne_bytes(random) % 1_000_000;
     Ok(format!("{value:06}"))
+}
+
+fn configured_service_port() -> Result<u16, Box<dyn std::error::Error>> {
+    let port = match env::var("NIXDECK_PORT") {
+        Ok(value) => value.parse::<u16>()?,
+        Err(_) => DEFAULT_SERVICE_PORT,
+    };
+    if !(5000..=9000).contains(&port) {
+        return Err("NIXDECK_PORT must be between 5000 and 9000".into());
+    }
+    Ok(port)
+}
+
+async fn local_get(port: u16, path: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).await?;
+    stream
+        .write_all(
+            format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+                .as_bytes(),
+        )
+        .await?;
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).await?;
+    let response = String::from_utf8(response)?;
+    let (headers, body) = response
+        .split_once("\r\n\r\n")
+        .ok_or("invalid response from Nixdeck service")?;
+    let status = headers
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|status| status.parse::<u16>().ok())
+        .ok_or("invalid response from Nixdeck service")?;
+    if !(200..300).contains(&status) {
+        return Err("Nixdeck service did not return the requested information".into());
+    }
+    Ok(body.to_owned())
+}
+
+async fn service_is_running(port: u16) -> bool {
+    local_get(port, "/status")
+        .await
+        .ok()
+        .and_then(|body| serde_json::from_str::<serde_json::Value>(&body).ok())
+        .and_then(|status| {
+            status
+                .get("service")
+                .and_then(|name| name.as_str())
+                .map(str::to_owned)
+        })
+        .is_some_and(|name| name == "nixdeck")
 }
 
 fn load_tokens(path: &PathBuf) -> HashSet<String> {
@@ -216,8 +288,35 @@ async fn handle_client(
         .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
         .map(|(_, value)| value.trim().to_owned());
     let body = &request[body_start..];
+    let is_loopback = stream
+        .peer_addr()
+        .map(|address| address.ip().is_loopback())
+        .unwrap_or(false);
 
     match (method, path) {
+        ("GET", "/status") if is_loopback => {
+            respond(&mut stream, 200, "OK", "{\"service\":\"nixdeck\"}").await?;
+        }
+        ("GET", "/pairing-code") if is_loopback => {
+            respond(
+                &mut stream,
+                200,
+                "OK",
+                &serde_json::to_string(&PairResponse {
+                    token: state.pair_code.clone(),
+                })?,
+            )
+            .await?;
+        }
+        ("GET", "/status" | "/pairing-code") => {
+            respond(
+                &mut stream,
+                403,
+                "Forbidden",
+                "{\"error\":\"local access only\"}",
+            )
+            .await?;
+        }
         ("POST", "/pair") => {
             let pair: PairRequest = match serde_json::from_slice(body) {
                 Ok(pair) => pair,

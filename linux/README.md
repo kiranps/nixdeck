@@ -5,12 +5,27 @@ This Rust service announces the computer over local-network UDP broadcast, accep
 ## Run
 
 ```sh
-cargo run --release
+cargo build --release
+./target/release/nixdeck
 ```
+
+Running `nixdeck` starts the service when it is not already listening on the configured port. If it is already running, the command reports that and exits without starting another instance. Use this binary as the systemd service's `ExecStart` command.
 
 The service sends a JSON announcement every three seconds to broadcast address `255.255.255.255`, UDP port `5831`. It serves pairing and command-list requests on TCP port `5832` by default. Both ports are within the allowed 5000–9000 range. `NIXDECK_PORT`, if set, must also be within that range. Allow both ports on the local firewall.
 
-At startup, the service prints a six-digit pairing code in the terminal. Enter this code in the Android app when pairing. Paired-device tokens are stored in `paired_devices.json` in the current working directory.
+The service does not print its six-digit pairing code at startup. To print the current code from a separate terminal while the service is running, run:
+
+```sh
+nixdeck print-token
+```
+
+The command reads the active service over loopback and prints its in-memory pairing code. It fails if the service is not running. The code endpoint only accepts loopback connections. If the service uses a non-default port, pass the same `NIXDECK_PORT` value when invoking the command:
+
+```sh
+NIXDECK_PORT=5833 nixdeck print-token
+```
+
+Paired-device tokens are stored in `paired_devices.json` in the current working directory.
 
 Commands are configured as a JSON object in `commands.json`, where each key is the display name and each value is the command text:
 
