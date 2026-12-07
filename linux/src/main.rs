@@ -56,6 +56,7 @@ struct Announcement<'a> {
     name: &'a str,
     hostname: String,
     port: u16,
+    mac_address: String,
 }
 
 #[tokio::main]
@@ -109,6 +110,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         name: &name,
         hostname,
         port: service_port,
+        mac_address: mac_address(),
     })?;
 
     let socket = UdpSocket::bind(("0.0.0.0", 0)).await?;
@@ -124,6 +126,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             eprintln!("Discovery announcement failed: {error}");
         }
     }
+}
+
+fn mac_address() -> String {
+    let mut interfaces: Vec<_> = fs::read_dir("/sys/class/net")
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_name() != "lo")
+        .collect();
+    interfaces.sort_by_key(|entry| {
+        let is_up = fs::read_to_string(entry.path().join("operstate"))
+            .map(|state| state.trim() == "up")
+            .unwrap_or(false);
+        let is_physical = entry.path().join("device").exists();
+        (!is_up, !is_physical)
+    });
+    interfaces
+        .into_iter()
+        .find_map(|entry| {
+            fs::read_to_string(entry.path().join("address"))
+                .ok()
+                .map(|address| address.trim().to_owned())
+                .filter(|address| address.len() == 17 && address != "00:00:00:00:00:00")
+        })
+        .unwrap_or_else(|| "unknown".to_owned())
 }
 
 fn pairing_code() -> Result<String, std::io::Error> {

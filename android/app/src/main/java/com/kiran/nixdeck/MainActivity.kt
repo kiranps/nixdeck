@@ -59,6 +59,8 @@ private data class NixdeckMachine(
     val hostname: String,
     val address: String,
     val port: Int,
+    val macAddress: String,
+    val alive: Boolean = true,
 )
 
 private sealed interface DiscoveryState {
@@ -84,9 +86,31 @@ private fun NixdeckDiscoveryScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val preferences = remember { context.getSharedPreferences("paired_devices", 0) }
+    val knownMachines = remember {
+        mutableStateMapOf<String, NixdeckMachine>().apply {
+            val saved = runCatching {
+                JSONObject(preferences.getString("known_devices", "{}").orEmpty())
+            }.getOrDefault(JSONObject())
+            saved.keys().forEach { key ->
+                runCatching {
+                    val item = saved.getJSONObject(key)
+                    put(key, NixdeckMachine(
+                        name = item.optString("name", "Nixdeck computer"),
+                        hostname = item.optString("hostname", "linux"),
+                        address = item.optString("address"),
+                        port = item.optInt("port", 5832),
+                        macAddress = item.optString("mac_address", "unknown"),
+                        alive = false,
+                    ))
+                }
+            }
+        }
+    }
     val pairedTokens = remember {
         mutableStateMapOf<String, String>().apply {
-            preferences.all.forEach { (host, token) -> if (token is String) put(host, token) }
+            preferences.all.forEach { (host, token) ->
+                if (host != "known_devices" && token is String) put(host, token)
+            }
         }
     }
     val commandNames = remember { mutableStateMapOf<String, List<String>>() }
@@ -125,8 +149,24 @@ private fun NixdeckDiscoveryScreen() {
         state = DiscoveryState.Searching
         state = try {
             val machines = withContext(Dispatchers.IO) { discoverMachines() }
+            knownMachines.keys.toList().forEach { key ->
+                knownMachines[key]?.let { knownMachines[key] = it.copy(alive = false) }
+            }
+            machines.forEach { discovered ->
+                val machine = discovered.copy(alive = true)
+                val key = deviceKey(machine)
+                val previous = knownMachines[key]
+                if (previous != null && previous.address != machine.address) {
+                    pairedTokens.remove(previous.address)?.let { token ->
+                        preferences.edit().remove(previous.address).putString(machine.address, token).apply()
+                        pairedTokens[machine.address] = token
+                    }
+                }
+                knownMachines[key] = machine
+            }
+            saveKnownMachines(preferences, knownMachines)
             DiscoveryState.Found(machines).also {
-                machines.forEach { machine ->
+                knownMachines.values.filter { machine -> machine.alive }.forEach { machine ->
                     val token = pairedTokens[machine.address] ?: return@forEach
                     try {
                         commandNames[machine.address] = withContext(Dispatchers.IO) {
@@ -138,6 +178,9 @@ private fun NixdeckDiscoveryScreen() {
                 }
             }
         } catch (error: Exception) {
+            knownMachines.keys.toList().forEach { key ->
+                knownMachines[key]?.let { knownMachines[key] = it.copy(alive = false) }
+            }
             DiscoveryState.Failed(error.localizedMessage ?: "Could not scan this network.")
         }
     }
@@ -156,21 +199,34 @@ private fun NixdeckDiscoveryScreen() {
                 style = MaterialTheme.typography.bodyLarge,
             )
             when (val current = state) {
-                DiscoveryState.Searching -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    CircularProgressIndicator()
-                    Text("Searching for five seconds…")
+                DiscoveryState.Searching -> {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        CircularProgressIndicator()
+                        Text("Searching for five seconds…")
+                    }
+                    if (knownMachines.isNotEmpty()) {
+                        Text("Previously seen devices")
+                        knownMachines.values.sortedBy { it.name }.forEach { machine ->
+                            DeviceSummary(machine)
+                        }
+                    }
                 }
-                is DiscoveryState.Failed -> Text(current.message)
+                is DiscoveryState.Failed -> {
+                    Text(current.message)
+                    knownMachines.values.sortedBy { it.name }.forEach { machine ->
+                        DeviceSummary(machine)
+                    }
+                }
                 is DiscoveryState.Found -> {
-                    if (current.machines.isEmpty()) {
-                        Text("No Nixdeck computers found. Check that both devices are on the same Wi-Fi network.")
+                    if (knownMachines.isEmpty()) {
+                        Text("No known computers yet. Scanning this network for Nixdeck computers.")
                     } else {
-                        Text("Found ${current.machines.size} computer${if (current.machines.size == 1) "" else "s"}")
+                        Text("Devices · ${current.machines.count { it.alive }} online")
                         LazyColumn(
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            items(current.machines, key = { it.address }) { machine ->
+                            items(knownMachines.values.sortedBy { it.name }, key = { deviceKey(it) }) { machine ->
                                 MachineCard(
                                     machine = machine,
                                     paired = pairedTokens.containsKey(machine.address),
@@ -208,8 +264,10 @@ private fun NixdeckDiscoveryScreen() {
                                             commandErrors.remove(machine.address)
                                             scope.launch {
                                                 try {
-                                                    withContext(Dispatchers.IO) {
-                                                        unpairFromMachine(machine, token)
+                                                    if (machine.alive) {
+                                                        withContext(Dispatchers.IO) {
+                                                            unpairFromMachine(machine, token)
+                                                        }
                                                     }
                                                     preferences.edit().remove(machine.address).apply()
                                                     pairedTokens.remove(machine.address)
@@ -267,6 +325,8 @@ private fun NixdeckDiscoveryScreen() {
                                 val token = withContext(Dispatchers.IO) { pairWithMachine(machine, pairingCode) }
                                 preferences.edit().putString(machine.address, token).apply()
                                 pairedTokens[machine.address] = token
+                                knownMachines[deviceKey(machine)] = machine
+                                saveKnownMachines(preferences, knownMachines)
                                 val names = withContext(Dispatchers.IO) { getCommandNames(machine, token) }
                                 commandNames[machine.address] = names
                                 pairingMachine = null
@@ -304,21 +364,40 @@ private fun MachineCard(
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(machine.name, style = MaterialTheme.typography.titleMedium)
             Text("${machine.hostname} · ${machine.address}:${machine.port}", style = MaterialTheme.typography.bodyMedium)
+            Text("${if (machine.alive) "Online" else "Offline"} · MAC ${machine.macAddress}",
+                color = if (machine.alive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             if (paired) {
                 Text("Paired", color = MaterialTheme.colorScheme.primary)
-                Text(if (commands.isEmpty()) "No commands configured" else "Available commands", style = MaterialTheme.typography.titleSmall)
-                commands.forEach { name ->
-                    Button(enabled = runningCommand == null, onClick = { onRun(name) }) {
-                        Text(if (runningCommand == name) "Running…" else name)
+                if (machine.alive) {
+                    Text(if (commands.isEmpty()) "No commands configured" else "Available commands", style = MaterialTheme.typography.titleSmall)
+                    commands.forEach { name ->
+                        Button(enabled = runningCommand == null, onClick = { onRun(name) }) {
+                            Text(if (runningCommand == name) "Running…" else name)
+                        }
                     }
+                } else {
+                    Text("Commands are unavailable while this device is offline.")
+                    Text("Unpairing now removes the saved token from this phone. Linux cannot be contacted to revoke its copy while offline.",
+                        style = MaterialTheme.typography.bodySmall)
                 }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 TextButton(enabled = !unpairing, onClick = onUnpair) {
                     Text(if (unpairing) "Unpairing…" else "Unpair")
                 }
-            } else {
+            } else if (machine.alive) {
                 Button(onClick = onPair) { Text("Pair") }
             }
+        }
+    }
+}
+
+@Composable
+private fun DeviceSummary(machine: NixdeckMachine) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(machine.name, style = MaterialTheme.typography.titleMedium)
+            Text("${machine.hostname} · ${machine.address}", style = MaterialTheme.typography.bodyMedium)
+            Text("${if (machine.alive) "Online" else "Offline"} · MAC ${machine.macAddress}")
         }
     }
 }
@@ -424,16 +503,37 @@ private fun discoverMachines(): List<NixdeckMachine> {
                 val json = JSONObject(String(packet.data, packet.offset, packet.length, Charsets.UTF_8))
                 if (json.optString("protocol") != "nixdeck-discovery-v1") continue
                 val address = packet.address.hostAddress ?: continue
-                found[address] = NixdeckMachine(
+                val machine = NixdeckMachine(
                     name = json.optString("name", "Nixdeck computer"),
                     hostname = json.optString("hostname", "linux"),
                     address = address,
                     port = json.optInt("port", 5832),
+                    macAddress = json.optString("mac_address", "unknown"),
                 )
+                found[deviceKey(machine)] = machine
             } catch (_: Exception) {
                 // Ignore unrelated or malformed packets on the discovery port.
             }
         }
     }
     return found.values.toList()
+}
+
+private fun deviceKey(machine: NixdeckMachine): String =
+    machine.macAddress.takeIf { it.isNotBlank() && it != "unknown" } ?: machine.hostname.ifBlank { machine.address }
+
+private fun saveKnownMachines(
+    preferences: android.content.SharedPreferences,
+    machines: Map<String, NixdeckMachine>,
+) {
+    val json = JSONObject()
+    machines.forEach { (key, machine) ->
+        json.put(key, JSONObject()
+            .put("name", machine.name)
+            .put("hostname", machine.hostname)
+            .put("address", machine.address)
+            .put("port", machine.port)
+            .put("mac_address", machine.macAddress))
+    }
+    preferences.edit().putString("known_devices", json.toString()).apply()
 }
