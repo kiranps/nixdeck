@@ -107,9 +107,10 @@ private fun NixdeckDiscoveryScreen() {
             saved.keys().forEach { key ->
                 runCatching {
                     val item = saved.getJSONObject(key)
+                    val hostname = item.optString("hostname", "linux")
                     put(key, NixdeckMachine(
-                        name = item.optString("name", "Nixdeck computer"),
-                        hostname = item.optString("hostname", "linux"),
+                        name = hostname,
+                        hostname = hostname,
                         address = item.optString("address"),
                         port = item.optInt("port", 5832),
                         macAddress = item.optString("mac_address", "unknown"),
@@ -377,43 +378,32 @@ private fun NixdeckDiscoveryScreen() {
                     ),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    item {
-                        Text("Paired devices", style = MaterialTheme.typography.titleMedium)
-                    }
-                    if (pairedMachines.isEmpty()) {
-                        item { Text("No paired devices yet.") }
-                    } else {
+                    if (pairedMachines.isNotEmpty()) {
+                        item {
+                            Text("Paired devices", style = MaterialTheme.typography.titleMedium)
+                        }
                         items(pairedMachines, key = { deviceKey(it) }) { machine ->
                             DeviceListCard(machine, paired = true) {
                                 selectedDeviceKey = deviceKey(machine)
                             }
                         }
-                    }
-                    item {
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                        Text("Network scan", style = MaterialTheme.typography.titleMedium)
-                        when (val current = state) {
-                            DiscoveryState.CheckingPaired -> Text("Checking paired devices…")
-                            DiscoveryState.Searching -> Text("Searching for Nixdeck devices…")
-                            is DiscoveryState.Failed -> Text(current.message)
-                            is DiscoveryState.Found -> Text("${current.machines.count { it.alive }} device(s) online")
-                        }
-                    }
-                    item {
-                        Text("Other devices", style = MaterialTheme.typography.titleMedium)
-                    }
-                    if (otherMachines.isEmpty()) {
                         item {
-                            Text(
-                                if (scanning) "New devices will appear here."
-                                else "No other devices found.",
-                            )
-                        }
-                    } else {
-                        items(otherMachines, key = { deviceKey(it) }) { machine ->
-                            DeviceListCard(machine, paired = false) {
-                                selectedDeviceKey = deviceKey(machine)
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                            Text("Network scan", style = MaterialTheme.typography.titleMedium)
+                            when (val current = state) {
+                                DiscoveryState.CheckingPaired -> Text("Checking paired devices…")
+                                DiscoveryState.Searching -> Text("Searching for Nixdeck devices…")
+                                is DiscoveryState.Failed -> Text(current.message)
+                                is DiscoveryState.Found -> Text("${current.machines.count { it.alive }} device(s) online")
                             }
+                        }
+                        item {
+                            Text("Other devices", style = MaterialTheme.typography.titleMedium)
+                        }
+                    }
+                    items(otherMachines, key = { deviceKey(it) }) { machine ->
+                        DeviceListCard(machine, paired = false) {
+                            selectedDeviceKey = deviceKey(machine)
                         }
                     }
                 }
@@ -669,9 +659,10 @@ private fun discoverMachines(): List<NixdeckMachine> {
                 val json = JSONObject(String(packet.data, packet.offset, packet.length, Charsets.UTF_8))
                 if (json.optString("protocol") != "nixdeck-discovery-v1") continue
                 val address = packet.address.hostAddress ?: continue
+                val hostname = json.optString("hostname", "linux")
                 val machine = NixdeckMachine(
-                    name = json.optString("name", "Nixdeck computer"),
-                    hostname = json.optString("hostname", "linux"),
+                    name = hostname,
+                    hostname = hostname,
                     address = address,
                     port = json.optInt("port", 5832),
                     macAddress = json.optString("mac_address", "unknown"),
