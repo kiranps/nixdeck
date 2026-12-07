@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
@@ -40,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.kiran.nixdeck.ui.theme.NixdeckTheme
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -64,6 +66,7 @@ private data class NixdeckMachine(
 )
 
 private sealed interface DiscoveryState {
+    data object CheckingPaired : DiscoveryState
     data object Searching : DiscoveryState
     data class Found(val machines: List<NixdeckMachine>) : DiscoveryState
     data class Failed(val message: String) : DiscoveryState
@@ -117,6 +120,7 @@ private fun NixdeckDiscoveryScreen() {
     val commandErrors = remember { mutableStateMapOf<String, String>() }
     val runningCommands = remember { mutableStateMapOf<String, String>() }
     var refreshKey by remember { mutableStateOf(0) }
+    var selectedDeviceKey by remember { mutableStateOf<String?>(null) }
     var unpairingHost by remember { mutableStateOf<String?>(null) }
     var pairingMachine by remember { mutableStateOf<NixdeckMachine?>(null) }
     var pairingCode by remember { mutableStateOf("") }
@@ -132,7 +136,7 @@ private fun NixdeckDiscoveryScreen() {
     }
     var state by remember {
         mutableStateOf<DiscoveryState>(
-            if (hasLanPermission) DiscoveryState.Searching
+            if (hasLanPermission) DiscoveryState.CheckingPaired
             else DiscoveryState.Failed("Allow local network access to find Nixdeck computers."),
         )
     }
@@ -144,10 +148,73 @@ private fun NixdeckDiscoveryScreen() {
         else state = DiscoveryState.Failed("Local network access is needed to discover computers on Wi-Fi.")
     }
 
+    val openPairing: (NixdeckMachine) -> Unit = { machine ->
+        pairingCode = ""
+        pairingError = null
+        pairingMachine = machine
+    }
+    val runCommand: (NixdeckMachine, String) -> Unit = { machine, commandName ->
+        val token = pairedTokens[machine.address]
+        if (token != null && machine.address !in runningCommands) {
+            runningCommands[machine.address] = commandName
+            commandErrors.remove(machine.address)
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) { runRemoteCommand(machine, token, commandName) }
+                } catch (error: Exception) {
+                    commandErrors[machine.address] = error.message ?: "Could not run command."
+                } finally {
+                    runningCommands.remove(machine.address)
+                }
+            }
+        }
+    }
+    val unpairMachine: (NixdeckMachine) -> Unit = { machine ->
+        val token = pairedTokens[machine.address]
+        if (token != null && unpairingHost == null) {
+            unpairingHost = machine.address
+            commandErrors.remove(machine.address)
+            scope.launch {
+                try {
+                    if (machine.alive) {
+                        withContext(Dispatchers.IO) { unpairFromMachine(machine, token) }
+                    }
+                    preferences.edit().remove(machine.address).apply()
+                    pairedTokens.remove(machine.address)
+                    commandNames.remove(machine.address)
+                } catch (error: Exception) {
+                    commandErrors[machine.address] = error.message ?: "Could not unpair from Linux."
+                } finally {
+                    unpairingHost = null
+                }
+            }
+        }
+    }
+
     LaunchedEffect(refreshKey) {
         if (!hasLanPermission) return@LaunchedEffect
-        state = DiscoveryState.Searching
+        state = DiscoveryState.CheckingPaired
         state = try {
+            coroutineScope {
+                knownMachines.values.toList().forEach { machine ->
+                    val token = pairedTokens[machine.address] ?: return@forEach
+                    launch {
+                        val commands = withContext(Dispatchers.IO) {
+                            runCatching { getCommandNames(machine, token) }
+                        }
+                        val key = deviceKey(machine)
+                        val currentMachine = knownMachines[key] ?: machine
+                        knownMachines[key] = currentMachine.copy(alive = commands.isSuccess)
+                        if (commands.isSuccess) {
+                            commandNames[machine.address] = commands.getOrThrow()
+                        } else {
+                            commandNames.remove(machine.address)
+                        }
+                        saveKnownMachines(preferences, knownMachines)
+                    }
+                }
+            }
+            state = DiscoveryState.Searching
             val machines = withContext(Dispatchers.IO) { discoverMachines() }
             knownMachines.keys.toList().forEach { key ->
                 knownMachines[key]?.let { knownMachines[key] = it.copy(alive = false) }
@@ -199,6 +266,15 @@ private fun NixdeckDiscoveryScreen() {
                 style = MaterialTheme.typography.bodyLarge,
             )
             when (val current = state) {
+                DiscoveryState.CheckingPaired -> {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        CircularProgressIndicator()
+                        Text("Checking paired devices…")
+                    }
+                    knownMachines.values.sortedBy { it.name }.forEach { machine ->
+                        DeviceSummary(machine)
+                    }
+                }
                 DiscoveryState.Searching -> {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         CircularProgressIndicator()
@@ -218,7 +294,33 @@ private fun NixdeckDiscoveryScreen() {
                     }
                 }
                 is DiscoveryState.Found -> {
-                    if (knownMachines.isEmpty()) {
+                    val selectedMachine = selectedDeviceKey?.let(knownMachines::get)
+                    if (selectedMachine != null) {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            item {
+                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    TextButton(onClick = { selectedDeviceKey = null }) { Text("← Devices") }
+                                    Text(selectedMachine.name, style = MaterialTheme.typography.titleLarge)
+                                }
+                            }
+                            item {
+                                MachineCard(
+                                    machine = selectedMachine,
+                                    paired = pairedTokens.containsKey(selectedMachine.address),
+                                    commands = commandNames[selectedMachine.address].orEmpty(),
+                                    runningCommand = runningCommands[selectedMachine.address],
+                                    error = commandErrors[selectedMachine.address],
+                                    unpairing = unpairingHost == selectedMachine.address,
+                                    onPair = { openPairing(selectedMachine) },
+                                    onRun = { command -> runCommand(selectedMachine, command) },
+                                    onUnpair = { unpairMachine(selectedMachine) },
+                                )
+                            }
+                        }
+                    } else if (knownMachines.isEmpty()) {
                         Text("No known computers yet. Scanning this network for Nixdeck computers.")
                     } else {
                         Text("Devices · ${current.machines.count { it.alive }} online")
@@ -227,60 +329,9 @@ private fun NixdeckDiscoveryScreen() {
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             items(knownMachines.values.sortedBy { it.name }, key = { deviceKey(it) }) { machine ->
-                                MachineCard(
-                                    machine = machine,
-                                    paired = pairedTokens.containsKey(machine.address),
-                                    commands = commandNames[machine.address].orEmpty(),
-                                    runningCommand = runningCommands[machine.address],
-                                    error = commandErrors[machine.address],
-                                    unpairing = unpairingHost == machine.address,
-                                    onPair = {
-                                        pairingCode = ""
-                                        pairingError = null
-                                        pairingMachine = machine
-                                    },
-                                    onRun = { commandName ->
-                                        val token = pairedTokens[machine.address]
-                                        if (token != null && machine.address !in runningCommands) {
-                                            runningCommands[machine.address] = commandName
-                                            commandErrors.remove(machine.address)
-                                            scope.launch {
-                                                try {
-                                                    withContext(Dispatchers.IO) {
-                                                        runRemoteCommand(machine, token, commandName)
-                                                    }
-                                                } catch (error: Exception) {
-                                                    commandErrors[machine.address] = error.message ?: "Could not run command."
-                                                } finally {
-                                                    runningCommands.remove(machine.address)
-                                                }
-                                            }
-                                        }
-                                    },
-                                    onUnpair = {
-                                        val token = pairedTokens[machine.address]
-                                        if (token != null && unpairingHost == null) {
-                                            unpairingHost = machine.address
-                                            commandErrors.remove(machine.address)
-                                            scope.launch {
-                                                try {
-                                                    if (machine.alive) {
-                                                        withContext(Dispatchers.IO) {
-                                                            unpairFromMachine(machine, token)
-                                                        }
-                                                    }
-                                                    preferences.edit().remove(machine.address).apply()
-                                                    pairedTokens.remove(machine.address)
-                                                    commandNames.remove(machine.address)
-                                                } catch (error: Exception) {
-                                                    commandErrors[machine.address] = error.message ?: "Could not unpair from Linux."
-                                                } finally {
-                                                    unpairingHost = null
-                                                }
-                                            }
-                                        }
-                                    },
-                                )
+                                DeviceListCard(machine, pairedTokens.containsKey(machine.address)) {
+                                    selectedDeviceKey = deviceKey(machine)
+                                }
                             }
                         }
                     }
@@ -375,7 +426,7 @@ private fun MachineCard(
                             Text(if (runningCommand == name) "Running…" else name)
                         }
                     }
-                } else {
+                } else if (!machine.alive) {
                     Text("Commands are unavailable while this device is offline.")
                     Text("Unpairing now removes the saved token from this phone. Linux cannot be contacted to revoke its copy while offline.",
                         style = MaterialTheme.typography.bodySmall)
@@ -387,6 +438,19 @@ private fun MachineCard(
             } else if (machine.alive) {
                 Button(onClick = onPair) { Text("Pair") }
             }
+        }
+    }
+}
+
+@Composable
+private fun DeviceListCard(machine: NixdeckMachine, paired: Boolean, onClick: () -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(machine.name, style = MaterialTheme.typography.titleMedium)
+            Text("${machine.hostname} · ${machine.address}", style = MaterialTheme.typography.bodyMedium)
+            Text("${if (machine.alive) "Online" else "Offline"} · MAC ${machine.macAddress}")
+            if (paired) Text("Paired", color = MaterialTheme.colorScheme.primary)
+            Text("Tap to open", style = MaterialTheme.typography.bodySmall)
         }
     }
 }
