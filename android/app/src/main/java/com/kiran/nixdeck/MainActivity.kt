@@ -21,13 +21,13 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Divider
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -44,7 +44,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.kiran.nixdeck.ui.theme.NixdeckTheme
 import kotlinx.coroutines.Dispatchers
@@ -56,6 +58,7 @@ import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.HttpURLConnection
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.SocketTimeoutException
 import java.net.URL
@@ -128,6 +131,8 @@ private fun NixdeckDiscoveryScreen() {
     val runningCommands = remember { mutableStateMapOf<String, String>() }
     var refreshKey by remember { mutableStateOf(0) }
     var selectedDeviceKey by remember { mutableStateOf<String?>(null) }
+    var wakingDeviceKey by remember { mutableStateOf<String?>(null) }
+    var wakeStatus by remember { mutableStateOf<String?>(null) }
     var unpairingHost by remember { mutableStateOf<String?>(null) }
     var pairingMachine by remember { mutableStateOf<NixdeckMachine?>(null) }
     var pairingCode by remember { mutableStateOf("") }
@@ -193,6 +198,23 @@ private fun NixdeckDiscoveryScreen() {
                     commandErrors[machine.address] = error.message ?: "Could not unpair from Linux."
                 } finally {
                     unpairingHost = null
+                }
+            }
+        }
+    }
+    val wakeMachine: (NixdeckMachine) -> Unit = { machine ->
+        val key = deviceKey(machine)
+        if (wakingDeviceKey == null) {
+            wakingDeviceKey = key
+            wakeStatus = null
+            scope.launch {
+                try {
+                    withContext(Dispatchers.IO) { sendWakeOnLan(machine.macAddress) }
+                    wakeStatus = "Wake-on-LAN packet sent."
+                } catch (error: Exception) {
+                    wakeStatus = error.message ?: "Could not send Wake-on-LAN packet."
+                } finally {
+                    wakingDeviceKey = null
                 }
             }
         }
@@ -311,21 +333,39 @@ private fun NixdeckDiscoveryScreen() {
                             onRun = { command -> runCommand(selectedMachine, command) },
                         )
                     }
-                    if (pairedTokens.containsKey(selectedMachine.address)) {
-                        Button(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
-                            enabled = unpairingHost != selectedMachine.address,
-                            onClick = { unpairMachine(selectedMachine) },
-                        ) {
-                            Text(if (unpairingHost == selectedMachine.address) "Unpairing…" else "Unpair")
-                        }
-                    } else if (selectedMachine.alive) {
-                        Button(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
-                            onClick = { openPairing(selectedMachine) },
-                        ) {
-                            Text("Pair")
-                        }
+                }
+                if (!selectedMachine.alive && selectedMachine.macAddress.isValidMacAddress()) {
+                    Button(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp),
+                        enabled = wakingDeviceKey != deviceKey(selectedMachine),
+                        onClick = { wakeMachine(selectedMachine) },
+                    ) {
+                        Text(
+                            if (wakingDeviceKey == deviceKey(selectedMachine)) "Sending…" else "Wake device",
+                        )
+                    }
+                }
+                wakeStatus?.let { message ->
+                    Text(
+                        message,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                if (pairedTokens.containsKey(selectedMachine.address)) {
+                    Button(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
+                        enabled = unpairingHost != selectedMachine.address,
+                        onClick = { unpairMachine(selectedMachine) },
+                    ) {
+                        Text(if (unpairingHost == selectedMachine.address) "Unpairing…" else "Unpair")
+                    }
+                } else if (selectedMachine.alive) {
+                    Button(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
+                        onClick = { openPairing(selectedMachine) },
+                    ) {
+                        Text("Pair")
                     }
                 }
             } else {
@@ -350,7 +390,7 @@ private fun NixdeckDiscoveryScreen() {
                         }
                     }
                     item {
-                        Divider(modifier = Modifier.padding(vertical = 4.dp))
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                         Text("Network scan", style = MaterialTheme.typography.titleMedium)
                         when (val current = state) {
                             DiscoveryState.CheckingPaired -> Text("Checking paired devices…")
@@ -469,10 +509,6 @@ private fun MachineCard(
                             Text(if (runningCommand == name) "Running…" else name)
                         }
                     }
-                } else if (!machine.alive) {
-                    Text("Commands are unavailable while this device is offline.")
-                    Text("Unpairing now removes the saved token from this phone. Linux cannot be contacted to revoke its copy while offline.",
-                        style = MaterialTheme.typography.bodySmall)
                 }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             } else if (machine.alive) {
@@ -485,12 +521,25 @@ private fun MachineCard(
 @Composable
 private fun DeviceListCard(machine: NixdeckMachine, paired: Boolean, onClick: () -> Unit) {
     Card(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(machine.name, style = MaterialTheme.typography.titleMedium)
-            Text("${machine.hostname} · ${machine.address}", style = MaterialTheme.typography.bodyMedium)
-            Text("${if (machine.alive) "Online" else "Offline"} · MAC ${machine.macAddress}")
-            if (paired) Text("Paired", color = MaterialTheme.colorScheme.primary)
-            Text("Tap to open", style = MaterialTheme.typography.bodySmall)
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    machine.name,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                if (paired) Text("Paired", color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelSmall)
+            }
+            Text(
+                "${machine.hostname} · ${machine.address} · ${if (machine.alive) "Online" else "Offline"} · ${machine.macAddress}",
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                fontSize = 10.sp,
+            )
         }
     }
 }
@@ -498,6 +547,30 @@ private fun DeviceListCard(machine: NixdeckMachine, paired: Boolean, onClick: ()
 private fun pairWithMachine(machine: NixdeckMachine, code: String): String {
     val response = sendJsonRequest(machine, "/pair", JSONObject().put("code", code).toString())
     return JSONObject(response).getString("token")
+}
+
+private fun String.isValidMacAddress(): Boolean =
+    matches(Regex("(?i)^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$"))
+
+private fun sendWakeOnLan(macAddress: String) {
+    require(macAddress.isValidMacAddress()) { "This device has no valid MAC address for Wake-on-LAN." }
+    val macBytes = macAddress.split(":").map { it.toInt(16).toByte() }
+    val packet = ByteArray(6 + 16 * macBytes.size)
+    packet.fill(0xFF.toByte(), 0, 6)
+    repeat(16) { repetition ->
+        macBytes.forEachIndexed { index, byte -> packet[6 + repetition * macBytes.size + index] = byte }
+    }
+    DatagramSocket().use { socket ->
+        socket.broadcast = true
+        socket.send(
+            DatagramPacket(
+                packet,
+                packet.size,
+                InetAddress.getByName("255.255.255.255"),
+                9,
+            ),
+        )
+    }
 }
 
 private fun getCommandNames(machine: NixdeckMachine, token: String): List<String> {
