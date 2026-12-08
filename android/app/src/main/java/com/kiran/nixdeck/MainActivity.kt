@@ -6,10 +6,12 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -25,6 +27,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -95,6 +99,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
+@OptIn(ExperimentalMaterial3Api::class)
 private fun NixdeckDiscoveryScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -134,7 +139,9 @@ private fun NixdeckDiscoveryScreen() {
     var selectedDeviceKey by remember { mutableStateOf<String?>(null) }
     var wakingDeviceKey by remember { mutableStateOf<String?>(null) }
     var wakeStatus by remember { mutableStateOf<String?>(null) }
-    var unpairingHost by remember { mutableStateOf<String?>(null) }
+    var detailRefreshKey by remember { mutableStateOf(0) }
+    var refreshingDetails by remember { mutableStateOf(false) }
+    val removedDuringScan = remember { mutableSetOf<String>() }
     var pairingMachine by remember { mutableStateOf<NixdeckMachine?>(null) }
     var pairingCode by remember { mutableStateOf("") }
     var pairingError by remember { mutableStateOf<String?>(null) }
@@ -182,23 +189,22 @@ private fun NixdeckDiscoveryScreen() {
             }
         }
     }
-    val unpairMachine: (NixdeckMachine) -> Unit = { machine ->
+    val removeMachine: (NixdeckMachine) -> Unit = { machine ->
         val token = pairedTokens[machine.address]
-        if (token != null && unpairingHost == null) {
-            unpairingHost = machine.address
-            commandErrors.remove(machine.address)
+        val key = deviceKey(machine)
+        removedDuringScan.add(key)
+        knownMachines.remove(key)
+        preferences.edit().remove(machine.address).apply()
+        pairedTokens.remove(machine.address)
+        commandNames.remove(machine.address)
+        commandErrors.remove(machine.address)
+        saveKnownMachines(preferences, knownMachines)
+        selectedDeviceKey = null
+        wakeStatus = null
+        if (machine.alive && token != null) {
             scope.launch {
-                try {
-                    if (machine.alive) {
-                        withContext(Dispatchers.IO) { unpairFromMachine(machine, token) }
-                    }
-                    preferences.edit().remove(machine.address).apply()
-                    pairedTokens.remove(machine.address)
-                    commandNames.remove(machine.address)
-                } catch (error: Exception) {
-                    commandErrors[machine.address] = error.message ?: "Could not unpair from Linux."
-                } finally {
-                    unpairingHost = null
+                withContext(Dispatchers.IO) {
+                    runCatching { unpairFromMachine(machine, token) }
                 }
             }
         }
@@ -223,6 +229,8 @@ private fun NixdeckDiscoveryScreen() {
 
     LaunchedEffect(refreshKey) {
         if (!hasLanPermission) return@LaunchedEffect
+        removedDuringScan.clear()
+        val reachableDevices = mutableSetOf<String>()
         state = DiscoveryState.CheckingPaired
         state = try {
             coroutineScope {
@@ -233,9 +241,10 @@ private fun NixdeckDiscoveryScreen() {
                             runCatching { getCommandNames(machine, token) }
                         }
                         val key = deviceKey(machine)
-                        val currentMachine = knownMachines[key] ?: machine
+                        val currentMachine = knownMachines[key] ?: return@launch
                         knownMachines[key] = currentMachine.copy(alive = commands.isSuccess)
                         if (commands.isSuccess) {
+                            reachableDevices.add(key)
                             commandNames[machine.address] = commands.getOrThrow()
                         } else {
                             commandNames.remove(machine.address)
@@ -247,11 +256,12 @@ private fun NixdeckDiscoveryScreen() {
             state = DiscoveryState.Searching
             val machines = withContext(Dispatchers.IO) { discoverMachines() }
             knownMachines.keys.toList().forEach { key ->
-                knownMachines[key]?.let { knownMachines[key] = it.copy(alive = false) }
+                knownMachines[key]?.let { knownMachines[key] = it.copy(alive = key in reachableDevices) }
             }
             machines.forEach { discovered ->
                 val machine = discovered.copy(alive = true)
                 val key = deviceKey(machine)
+                if (key in removedDuringScan) return@forEach
                 val previous = knownMachines[key]
                 if (previous != null && previous.address != machine.address) {
                     pairedTokens.remove(previous.address)?.let { token ->
@@ -269,6 +279,7 @@ private fun NixdeckDiscoveryScreen() {
                         commandNames[machine.address] = withContext(Dispatchers.IO) {
                             getCommandNames(machine, token)
                         }
+                        if (deviceKey(machine) !in knownMachines) commandNames.remove(machine.address)
                     } catch (_: Exception) {
                         commandNames.remove(machine.address)
                     }
@@ -291,6 +302,28 @@ private fun NixdeckDiscoveryScreen() {
     val scanning = state is DiscoveryState.CheckingPaired || state is DiscoveryState.Searching
     val selectedMachine = selectedDeviceKey?.let(knownMachines::get)
 
+    BackHandler(enabled = selectedMachine != null) { selectedDeviceKey = null }
+
+    LaunchedEffect(selectedDeviceKey, detailRefreshKey) {
+        wakeStatus = null
+        val key = selectedDeviceKey ?: return@LaunchedEffect
+        val machine = knownMachines[key] ?: return@LaunchedEffect
+        if (!hasLanPermission) return@LaunchedEffect
+        refreshingDetails = true
+        commandErrors.remove(machine.address)
+        try {
+            val result = withContext(Dispatchers.IO) {
+                refreshMachine(machine, pairedTokens[machine.address])
+            }
+            val current = knownMachines[key] ?: return@LaunchedEffect
+            knownMachines[key] = current.copy(alive = result.alive)
+            commandNames[machine.address] = result.commands
+            result.error?.let { commandErrors[machine.address] = it }
+        } finally {
+            refreshingDetails = false
+        }
+    }
+
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
@@ -299,11 +332,19 @@ private fun NixdeckDiscoveryScreen() {
                 color = MaterialTheme.colorScheme.surface,
                 tonalElevation = 2.dp,
             ) {
-                Text(
-                    "Nixdeck",
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
-                    style = MaterialTheme.typography.titleLarge,
-                )
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        "Nixdeck",
+                        modifier = Modifier.align(Alignment.Center).padding(vertical = 16.dp),
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                    if (selectedMachine != null) {
+                        TextButton(
+                            modifier = Modifier.align(Alignment.CenterStart),
+                            onClick = { selectedDeviceKey = null },
+                        ) { Text("← Back") }
+                    }
+                }
             }
         },
     ) { contentPadding ->
@@ -314,25 +355,29 @@ private fun NixdeckDiscoveryScreen() {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
             if (selectedMachine != null) {
-                LazyColumn(
-                    modifier = Modifier.weight(1f).padding(horizontal = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                PullToRefreshBox(
+                    isRefreshing = refreshingDetails,
+                    onRefresh = { if (!refreshingDetails) detailRefreshKey++ },
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
                 ) {
-                    item {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = { selectedDeviceKey = null }) { Text("← Devices") }
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        item {
                             Text(selectedMachine.name, style = MaterialTheme.typography.titleLarge)
                         }
-                    }
-                    item {
-                        MachineCard(
-                            machine = selectedMachine,
-                            paired = pairedTokens.containsKey(selectedMachine.address),
-                            commands = commandNames[selectedMachine.address].orEmpty(),
-                            runningCommand = runningCommands[selectedMachine.address],
-                            error = commandErrors[selectedMachine.address],
-                            onRun = { command -> runCommand(selectedMachine, command) },
-                        )
+                        item {
+                            MachineCard(
+                                machine = selectedMachine,
+                                paired = pairedTokens.containsKey(selectedMachine.address),
+                                commands = commandNames[selectedMachine.address].orEmpty(),
+                                runningCommand = runningCommands[selectedMachine.address],
+                                error = commandErrors[selectedMachine.address],
+                                refreshing = refreshingDetails,
+                                onRun = { command -> runCommand(selectedMachine, command) },
+                            )
+                        }
                     }
                 }
                 if (!selectedMachine.alive && selectedMachine.macAddress.isValidMacAddress()) {
@@ -353,15 +398,7 @@ private fun NixdeckDiscoveryScreen() {
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                if (pairedTokens.containsKey(selectedMachine.address)) {
-                    Button(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
-                        enabled = unpairingHost != selectedMachine.address,
-                        onClick = { unpairMachine(selectedMachine) },
-                    ) {
-                        Text(if (unpairingHost == selectedMachine.address) "Unpairing…" else "Unpair")
-                    }
-                } else if (selectedMachine.alive) {
+                if (!pairedTokens.containsKey(selectedMachine.address) && selectedMachine.alive) {
                     Button(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
                         onClick = { openPairing(selectedMachine) },
@@ -369,6 +406,10 @@ private fun NixdeckDiscoveryScreen() {
                         Text("Pair")
                     }
                 }
+                TextButton(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp),
+                    onClick = { removeMachine(selectedMachine) },
+                ) { Text("Remove device", color = MaterialTheme.colorScheme.error) }
             } else {
                 LazyColumn(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -482,6 +523,7 @@ private fun MachineCard(
     commands: List<String>,
     runningCommand: String?,
     error: String?,
+    refreshing: Boolean,
     onRun: (String) -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -493,9 +535,13 @@ private fun MachineCard(
             if (paired) {
                 Text("Paired", color = MaterialTheme.colorScheme.primary)
                 if (machine.alive) {
-                    Text(if (commands.isEmpty()) "No commands configured" else "Available commands", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        if (refreshing) "Loading commands…"
+                        else if (commands.isEmpty()) "No commands configured" else "Available commands",
+                        style = MaterialTheme.typography.titleSmall,
+                    )
                     commands.forEach { name ->
-                        Button(enabled = runningCommand == null, onClick = { onRun(name) }) {
+                        Button(enabled = runningCommand == null && !refreshing, onClick = { onRun(name) }) {
                             Text(if (runningCommand == name) "Running…" else name)
                         }
                     }
@@ -512,7 +558,10 @@ private fun MachineCard(
 private fun DeviceListCard(machine: NixdeckMachine, paired: Boolean, onClick: () -> Unit) {
     Card(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text(
                     machine.name,
                     modifier = Modifier.weight(1f),
@@ -520,11 +569,17 @@ private fun DeviceListCard(machine: NixdeckMachine, paired: Boolean, onClick: ()
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.titleSmall,
                 )
+                Text(
+                    if (machine.alive) "Online" else "Offline",
+                    color = if (machine.alive) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
+                )
                 if (paired) Text("Paired", color = MaterialTheme.colorScheme.primary,
                     style = MaterialTheme.typography.labelSmall)
             }
             Text(
-                "${machine.hostname} · ${machine.address} · ${if (machine.alive) "Online" else "Offline"} · ${machine.macAddress}",
+                "${machine.hostname} · ${machine.address} · ${machine.macAddress}",
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
@@ -571,6 +626,39 @@ private fun getCommandNames(machine: NixdeckMachine, token: String): List<String
         val json = JSONObject(response)
         val array = json.getJSONArray("commands")
         List(array.length()) { index -> array.getString(index) }
+    } finally {
+        connection.disconnect()
+    }
+}
+
+private data class MachineRefreshResult(
+    val alive: Boolean,
+    val commands: List<String> = emptyList(),
+    val error: String? = null,
+)
+
+private fun refreshMachine(machine: NixdeckMachine, token: String?): MachineRefreshResult {
+    val connection = openConnection(machine, "/commands")
+    connection.readTimeout = 5_000
+    token?.let { connection.setRequestProperty("Authorization", "Bearer $it") }
+    return try {
+        // An HTTP response confirms the service is reachable, even if pairing is required.
+        val status = connection.responseCode
+        if (token == null && status == HttpURLConnection.HTTP_UNAUTHORIZED) {
+            MachineRefreshResult(alive = true)
+        } else {
+            try {
+                val array = JSONObject(readResponse(connection)).getJSONArray("commands")
+                MachineRefreshResult(
+                    alive = true,
+                    commands = List(array.length()) { array.getString(it) },
+                )
+            } catch (error: Exception) {
+                MachineRefreshResult(alive = true, error = error.message ?: "Could not load commands.")
+            }
+        }
+    } catch (_: IOException) {
+        MachineRefreshResult(alive = false)
     } finally {
         connection.disconnect()
     }
