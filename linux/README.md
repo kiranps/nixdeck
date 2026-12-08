@@ -26,7 +26,7 @@ The lifecycle and log commands use systemd and its journal, so they apply to the
 
 ## Bump the Linux version
 
-The `linux/.bumpversion.toml` configuration updates the crate version in both `Cargo.toml` and the matching `nixdeck` entry in `Cargo.lock`. Versions support stable releases and `dev`/`rc` release stages with a numeric build counter, such as `0.1.1-dev0` or `0.1.1-rc1`. Run bump-my-version from this directory:
+The `linux/.bumpversion.toml` configuration updates the crate version in both `Cargo.toml` and the matching `nixdeck` entry in `Cargo.lock`. Versions support stable releases and `dev`/`rc` release stages with a numeric build counter, such as `0.1.1-dev.0` or `0.1.1-rc.1`. Run bump-my-version from this directory:
 
 ```sh
 bump-my-version bump patch
