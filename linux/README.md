@@ -24,6 +24,16 @@ cargo build --release
 
 The lifecycle and log commands use systemd and its journal, so they apply to the NixOS system service. Starting or stopping it may require administrator authorization.
 
+## Bump the Linux version
+
+The `linux/.bumpversion.toml` configuration updates the crate version in both `Cargo.toml` and the matching `nixdeck` entry in `Cargo.lock`. Versions support stable releases and `dev`/`rc` release stages with a numeric build counter, such as `0.1.1-dev0` or `0.1.1-rc1`. Run bump-my-version from this directory:
+
+```sh
+bump-my-version bump patch
+```
+
+Use `minor` or `major` instead of `patch` when appropriate. `bump-my-version bump build` increments the current stage's number, while `bump-my-version bump release` advances `dev` → `rc` → stable. The command updates the version files without creating a commit or tag. Review and commit the changes, then push a matching `vVERSION` tag to trigger the release workflow.
+
 ## NixOS installation
 
 Add Nixdeck as a flake input and import its NixOS module:
