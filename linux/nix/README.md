@@ -20,6 +20,14 @@ nix build .#nixdeck
 
 The package fetches a prebuilt release archive for the host architecture. It supports `x86_64-linux` and `aarch64-linux`. The entries in `release-hashes.nix` must contain the real SRI hashes for that release; `lib.fakeHash` placeholders intentionally fail the fetch hash check.
 
+After the tagged GitHub release has finished publishing its archives and `.sha256` files, check out the tagged commit and run this from `linux/` to fetch both checksums and regenerate `nix/release-hashes.nix`:
+
+```sh
+make update-release-hashes
+```
+
+The target requires `HEAD` to have an exact `v*` tag matching the version in `Cargo.toml`, and requires `make`, `curl`, `git`, `nix`, and standard POSIX utilities on `PATH`. It only replaces the hash file after it has fetched and converted both architecture checksums successfully.
+
 ## Install the NixOS module
 
 Add the root flake as an input and import `nixdeck.nixosModules.default` in the NixOS configuration. Configure the service, commands, and firewall as needed:
