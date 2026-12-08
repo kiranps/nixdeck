@@ -8,14 +8,14 @@ To build the Rust service for the current machine from source, run this from `li
 
 ```sh
 cargo build --release
-./target/release/nixdeck serve
+./target/release/nixdeck run
 ```
 
 After a matching GitHub release exists and its real hashes are in `release-hashes.nix`, build the packaged release binary from the repository root:
 
 ```sh
 nix build .#nixdeck
-./result/bin/nixdeck serve
+./result/bin/nixdeck run
 ```
 
 The package fetches a prebuilt release archive for the host architecture. It supports `x86_64-linux` and `aarch64-linux`. The entries in `release-hashes.nix` must contain the real SRI hashes for that release; `lib.fakeHash` placeholders intentionally fail the fetch hash check.
@@ -35,7 +35,7 @@ services.nixdeck = {
 };
 ```
 
-The module installs the CLI, enables `nixdeck.service`, stores pairing state in `/var/lib/nixdeck`, and generates `/etc/nixdeck/commands.json`. `openFirewall` defaults to `false`; when enabled, it opens UDP discovery port `5831` and TCP port `services.nixdeck.port` (default `5832`). See [the Linux README](../README.md) for the full flake input example and CLI behavior.
+The module installs the CLI, enables `nixdeck.service`, stores pairing state in `/var/lib/nixdeck`, and generates `/etc/nixdeck/commands.json`. `openFirewall` defaults to `false`; when enabled, it opens UDP discovery port `5831` and TCP port `services.nixdeck.port` (default `5832`). The CLI provides `start`, `stop`, `restart`, `status`, `run`, `logs`, `logs -f`, and `pair`; see [the Linux README](../README.md) for details.
 
 ## Publish a release
 

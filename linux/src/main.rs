@@ -61,44 +61,85 @@ struct Announcement<'a> {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    match env::args().nth(1).as_deref() {
-        Some("serve") => run_service().await,
-        Some("print-token") => {
+    let mut args = env::args().skip(1);
+    match args.next().as_deref() {
+        Some("serve" | "run") => run_service().await,
+        Some("start") => systemctl_action("start"),
+        Some("stop") => systemctl_action("stop"),
+        Some("restart") => systemctl_action("restart"),
+        Some("status") => show_service_status(),
+        Some("logs") => {
+            let follow = match args.next().as_deref() {
+                None => false,
+                Some("-f") => true,
+                Some(_) => return Err("usage: nixdeck logs [-f]".into()),
+            };
+            show_service_logs(follow)
+        }
+        Some("pair") => {
             let port = configured_service_port()?;
             let body = local_get(port, "/pairing-code").await?;
             let response: PairResponse = serde_json::from_str(&body)?;
-            println!("{}", response.token);
+            println!("Pairing code: {}", response.token);
+            println!(
+                "Open the Nixdeck Android app, select this computer, and enter this code to pair."
+            );
             Ok(())
         }
-        Some(_) => Err("usage: nixdeck [serve|print-token]".into()),
-        None => start_system_service().await,
+        Some(_) => Err("usage: nixdeck <start|stop|restart|status|run|logs [-f]|pair>".into()),
+        None => Err("usage: nixdeck <start|stop|restart|status|run|logs [-f]|pair>".into()),
     }
 }
 
-async fn start_system_service() -> Result<(), Box<dyn std::error::Error>> {
-    let service_port = configured_service_port()?;
-    if service_is_running(service_port).await {
-        println!("Nixdeck service is already running.");
-        return Ok(());
-    }
-
+fn systemctl_action(action: &str) -> Result<(), Box<dyn std::error::Error>> {
     let status = Command::new("systemctl")
-        .args(["start", "nixdeck.service"])
+        .args([action, "nixdeck.service"])
         .status()?;
     if !status.success() {
-        return Err(
-            "could not start nixdeck.service; check systemd authorization and service status"
-                .into(),
-        );
+        return Err(format!("systemctl {action} nixdeck.service failed; check systemd authorization and service status").into());
     }
-    for _ in 0..100 {
-        if service_is_running(service_port).await {
-            println!("Nixdeck service started.");
-            return Ok(());
-        }
-        time::sleep(Duration::from_millis(100)).await;
+    let result = match action {
+        "start" => "started",
+        "stop" => "stopped",
+        "restart" => "restarted",
+        _ => action,
+    };
+    println!("Nixdeck service {result}.");
+    Ok(())
+}
+
+fn show_service_status() -> Result<(), Box<dyn std::error::Error>> {
+    let output = Command::new("systemctl")
+        .args([
+            "show",
+            "nixdeck.service",
+            "--property=ActiveState",
+            "--property=MainPID",
+            "--value",
+        ])
+        .output()?;
+    if !output.status.success() {
+        return Err("could not read nixdeck.service status; is systemd available?".into());
     }
-    Err("nixdeck.service did not become ready".into())
+    let values = String::from_utf8(output.stdout)?;
+    let mut lines = values.lines();
+    let state = lines.next().unwrap_or("unknown");
+    let pid = lines.next().unwrap_or("0");
+    println!("Service: {state}\nPID: {pid}");
+    Ok(())
+}
+
+fn show_service_logs(follow: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let mut command = Command::new("journalctl");
+    command.args(["-u", "nixdeck.service", "-n", "100", "--no-pager"]);
+    if follow {
+        command.arg("-f").arg("--no-pager");
+    }
+    let status = command.status()?;
+    if !status.success() {
+        return Err("could not read nixdeck.service logs; check journal permissions".into());
+    }
+    Ok(())
 }
 
 async fn run_service() -> Result<(), Box<dyn std::error::Error>> {

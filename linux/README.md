@@ -6,10 +6,23 @@ This Rust service announces the computer over local-network UDP broadcast, accep
 
 ```sh
 cargo build --release
-./target/release/nixdeck serve
+./target/release/nixdeck run
 ```
 
-`nixdeck serve` runs the foreground service. On NixOS, the systemd unit uses this mode. Running `nixdeck` from the CLI checks the local service and asks systemd to start `nixdeck.service` if needed; starting a system service may require administrator authorization. Running `nixdeck print-token` prints the current pairing code only while the service is running.
+`nixdeck run` runs the service in the current terminal. On NixOS, the systemd unit runs the same foreground service mode. The installed CLI provides systemd lifecycle commands:
+
+| Command | Action |
+| --- | --- |
+| `nixdeck start` | Start the service in the background |
+| `nixdeck stop` | Stop the background service |
+| `nixdeck restart` | Restart the service |
+| `nixdeck status` | Show service state and PID |
+| `nixdeck run` | Run in the current terminal |
+| `nixdeck logs` | Display the latest service logs |
+| `nixdeck logs -f` | Stream service logs |
+| `nixdeck pair` | Print the pairing code and pairing instructions |
+
+The lifecycle and log commands use systemd and its journal, so they apply to the NixOS system service. Starting or stopping it may require administrator authorization.
 
 ## NixOS installation
 
@@ -53,13 +66,13 @@ The service sends a JSON announcement every three seconds to broadcast address `
 The service does not print its six-digit pairing code at startup. To print the current code from a separate terminal while the service is running, run:
 
 ```sh
-nixdeck print-token
+nixdeck pair
 ```
 
-The command reads the active service over loopback and prints its in-memory pairing code. It fails if the service is not running. The code endpoint only accepts loopback connections. If the service uses a non-default port, pass the same `NIXDECK_PORT` value when invoking the command:
+The command reads the active service over loopback, prints its in-memory pairing code, and tells you to select this computer in the Android app and enter the code. It fails if the service is not running. The code endpoint only accepts loopback connections. If the service uses a non-default port, pass the same `NIXDECK_PORT` value when invoking the command:
 
 ```sh
-NIXDECK_PORT=5833 nixdeck print-token
+NIXDECK_PORT=5833 nixdeck pair
 ```
 
 For a manually launched service, paired-device tokens are stored in `paired_devices.json` in its working directory. The NixOS module stores them in `/var/lib/nixdeck/paired_devices.json`.
