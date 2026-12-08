@@ -4,6 +4,7 @@ let
   cli = pkgs.writeShellScriptBin "nixdeck" ''
     export PATH=${pkgs.systemd}/bin:$PATH
     export NIXDECK_PORT=${toString cfg.port}
+    export NIXDECK_COMMANDS_FILE="''${NIXDECK_COMMANDS_FILE:-/etc/nixdeck/commands.json}"
     exec ${cfg.package}/bin/nixdeck "$@"
   '';
 in
