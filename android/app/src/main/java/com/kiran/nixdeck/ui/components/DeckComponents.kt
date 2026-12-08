@@ -39,7 +39,7 @@ import com.kiran.nixdeck.ui.theme.DeckBackground
 import com.kiran.nixdeck.ui.theme.DeckBorder
 import com.kiran.nixdeck.ui.theme.DeckCoral
 import com.kiran.nixdeck.ui.theme.DeckInk
-import com.kiran.nixdeck.ui.theme.DeckLime
+import com.kiran.nixdeck.ui.theme.DeckViolet
 import com.kiran.nixdeck.ui.theme.DeckMuted
 import com.kiran.nixdeck.ui.theme.DeckRaised
 import com.kiran.nixdeck.ui.theme.DeckSurface
@@ -84,9 +84,9 @@ fun DeckButton(
         modifier = modifier.heightIn(min = 52.dp),
         enabled = enabled && !loading,
         shape = RectangleShape,
-        border = BorderStroke(1.5.dp, when { destructive -> DeckCoral; secondary -> DeckBorder; else -> DeckLime }),
+        border = BorderStroke(1.5.dp, when { destructive -> DeckCoral; secondary -> DeckBorder; else -> DeckViolet }),
         colors = ButtonDefaults.buttonColors(
-            containerColor = if (secondary || destructive) DeckSurface else DeckLime,
+            containerColor = if (secondary || destructive) DeckSurface else DeckViolet,
             contentColor = foreground,
             disabledContainerColor = DeckRaised,
             disabledContentColor = DeckMuted,
@@ -94,7 +94,7 @@ fun DeckButton(
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (loading) CircularProgressIndicator(modifier = Modifier.size(18.dp), color = DeckLime, strokeWidth = 2.dp)
+            if (loading) CircularProgressIndicator(modifier = Modifier.size(18.dp), color = DeckViolet, strokeWidth = 2.dp)
             else if (icon != null) Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
             Text(text, style = MaterialTheme.typography.labelLarge)
         }
@@ -104,10 +104,10 @@ fun DeckButton(
 @Composable
 fun StatusBadge(status: DeviceStatus, checking: Boolean = false) {
     val online = status == DeviceStatus.Online
-    val color = if (online) DeckLime else DeckRaised
+    val color = if (online) DeckViolet else DeckRaised
     val foreground = if (online) DeckBackground else DeckMuted
     Row(
-        modifier = Modifier.background(color).border(1.dp, if (online) DeckLime else DeckBorder)
+        modifier = Modifier.background(color).border(1.dp, if (online) DeckViolet else DeckBorder)
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -129,7 +129,7 @@ fun StatusBadge(status: DeviceStatus, checking: Boolean = false) {
 fun SectionLabel(text: String, trailing: String? = null) {
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(text, modifier = Modifier.weight(1f), color = DeckMuted, style = MaterialTheme.typography.labelMedium)
-        if (trailing != null) Text(trailing, color = DeckLime, style = MaterialTheme.typography.labelMedium)
+        if (trailing != null) Text(trailing, color = DeckViolet, style = MaterialTheme.typography.labelMedium)
     }
 }
 

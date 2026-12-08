@@ -110,8 +110,8 @@ class DeviceScreensTest {
         compose.waitForIdle()
         compose.onNodeWithText("CONNECTION").assertIsDisplayed()
         screenshot("deck-details.png")
-        compose.onNodeWithTag("device_details_list").performScrollToNode(hasText("Run Lock screen"))
-        compose.onNodeWithText("Run Lock screen").assertIsDisplayed()
+        compose.onNodeWithTag("device_details_list").performScrollToNode(hasText("Lock screen"))
+        compose.onNodeWithText("Lock screen").assertIsDisplayed()
         screenshot("deck-commands.png")
         compose.runOnUiThread { androidx.lifecycle.ViewModelStore().apply { put("test", model); clear() } }
     }
@@ -134,8 +134,8 @@ class DeviceScreensTest {
         compose.onNodeWithText(longName).performClick()
         compose.waitForIdle()
         screenshot("deck-large-text-detail.png")
-        compose.onNodeWithTag("device_details_list").performScrollToNode(hasText("Run Lock screen"))
-        compose.onNodeWithText("Run Lock screen").assertIsDisplayed()
+        compose.onNodeWithTag("device_details_list").performScrollToNode(hasText("Lock screen"))
+        compose.onNodeWithText("Lock screen").assertIsDisplayed()
         compose.onNodeWithTag("device_details_list").performScrollToNode(hasText("Remove device"))
         compose.onNodeWithText("Remove device").assertIsDisplayed()
         compose.runOnUiThread { androidx.lifecycle.ViewModelStore().apply { put("test", model); clear() } }

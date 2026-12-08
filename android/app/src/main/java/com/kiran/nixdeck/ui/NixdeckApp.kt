@@ -48,7 +48,7 @@ import com.kiran.nixdeck.ui.components.DeckButton
 import com.kiran.nixdeck.ui.components.DeckIcons
 import com.kiran.nixdeck.ui.theme.DeckBackground
 import com.kiran.nixdeck.ui.theme.DeckBorder
-import com.kiran.nixdeck.ui.theme.DeckLime
+import com.kiran.nixdeck.ui.theme.DeckViolet
 
 @Composable
 fun NixdeckApp(viewModel: DevicesViewModel) {
@@ -87,7 +87,7 @@ fun NixdeckApp(viewModel: DevicesViewModel) {
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(Modifier.size(12.dp).background(DeckLime))
+                        Box(Modifier.size(12.dp).background(DeckViolet))
                         Text("NIXDECK", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     if (state.selectedKey != null) {

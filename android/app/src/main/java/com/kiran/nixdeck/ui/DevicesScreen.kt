@@ -42,7 +42,7 @@ import com.kiran.nixdeck.ui.components.StatusBadge
 import com.kiran.nixdeck.ui.theme.DeckBackground
 import com.kiran.nixdeck.ui.theme.DeckBorder
 import com.kiran.nixdeck.ui.theme.DeckInk
-import com.kiran.nixdeck.ui.theme.DeckLime
+import com.kiran.nixdeck.ui.theme.DeckViolet
 import com.kiran.nixdeck.ui.theme.DeckMuted
 import com.kiran.nixdeck.ui.theme.DeckRaised
 
@@ -95,7 +95,7 @@ fun DevicesScreen(
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionLabel(if (state.loading) "LOADING YOUR DECK" else "SEARCHING THE LOCAL NETWORK")
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = DeckLime, trackColor = DeckRaised)
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = DeckViolet, trackColor = DeckRaised)
                 }
             }
         }
@@ -121,9 +121,9 @@ fun DevicesScreen(
                             onClick = { filter = label },
                             label = { Text(label, style = MaterialTheme.typography.labelLarge) },
                             shape = RectangleShape,
-                            border = BorderStroke(1.dp, if (filter == label) DeckLime else DeckBorder),
+                            border = BorderStroke(1.dp, if (filter == label) DeckViolet else DeckBorder),
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = DeckLime,
+                                selectedContainerColor = DeckViolet,
                                 selectedLabelColor = DeckBackground,
                             ),
                         )
@@ -135,7 +135,7 @@ fun DevicesScreen(
         if (visibleDevices.isEmpty() && !state.loading) {
             item {
                 DeckPanel {
-                    Icon(DeckIcons.Computer, contentDescription = null, tint = DeckLime, modifier = Modifier.size(40.dp))
+                    Icon(DeckIcons.Computer, contentDescription = null, tint = DeckViolet, modifier = Modifier.size(40.dp))
                     Text(
                         if (state.devices.isEmpty()) "Your deck starts here." else "No ${filter.lowercase()} devices.",
                         style = MaterialTheme.typography.headlineMedium,
@@ -161,7 +161,7 @@ fun DevicesScreen(
 private fun StatBlock(value: String, label: String, modifier: Modifier = Modifier, accent: Boolean = false) {
     val foreground = if (accent) DeckBackground else DeckInk
     Column(
-        modifier = modifier.background(if (accent) DeckLime else DeckRaised).padding(18.dp),
+        modifier = modifier.background(if (accent) DeckViolet else DeckRaised).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(value, style = MaterialTheme.typography.headlineLarge, color = foreground)
@@ -175,7 +175,7 @@ private fun DeviceCard(entry: DeviceUiState, onClick: () -> Unit) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 DeckIcons.Computer, contentDescription = null,
-                tint = if (entry.status == DeviceStatus.Online) DeckLime else DeckMuted,
+                tint = if (entry.status == DeviceStatus.Online) DeckViolet else DeckMuted,
                 modifier = Modifier.size(28.dp),
             )
             Spacer(Modifier.weight(1f))
@@ -190,7 +190,7 @@ private fun DeviceCard(entry: DeviceUiState, onClick: () -> Unit) {
                 if (entry.paired) "PAIRED DEVICE" else "NOT PAIRED",
                 modifier = Modifier.weight(1f), color = DeckMuted, style = MaterialTheme.typography.labelSmall,
             )
-            Icon(DeckIcons.Arrow, contentDescription = null, tint = DeckLime, modifier = Modifier.size(24.dp))
+            Icon(DeckIcons.Arrow, contentDescription = null, tint = DeckViolet, modifier = Modifier.size(24.dp))
         }
     }
 }

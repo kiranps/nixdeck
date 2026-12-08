@@ -8,9 +8,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 
 private val DeckColors = darkColorScheme(
-    primary = DeckLime,
+    primary = DeckViolet,
     onPrimary = DeckBackground,
-    primaryContainer = DeckLime,
+    primaryContainer = DeckViolet,
     onPrimaryContainer = DeckBackground,
     secondary = DeckCyan,
     onSecondary = DeckBackground,

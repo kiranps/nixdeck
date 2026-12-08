@@ -7,14 +7,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -37,8 +35,6 @@ import com.kiran.nixdeck.ui.components.InfoPanel
 import com.kiran.nixdeck.ui.components.SectionLabel
 import com.kiran.nixdeck.ui.components.StatusBadge
 import com.kiran.nixdeck.ui.theme.DeckBorder
-import com.kiran.nixdeck.ui.theme.DeckCoral
-import com.kiran.nixdeck.ui.theme.DeckLime
 import com.kiran.nixdeck.ui.theme.DeckMuted
 import java.text.DateFormat
 import java.util.Date
@@ -148,13 +144,13 @@ fun DeviceDetailScreen(
                 entry.commands.isEmpty() -> item {
                     InfoPanel("No commands yet.", "Add commands to this computer’s Nixdeck configuration, then pull down to refresh.")
                 }
-                else -> itemsIndexed(entry.commands, key = { _, command -> command }) { index, command ->
-                    CommandCard(
-                        command = command,
-                        index = index + 1,
-                        running = entry.runningCommand == command,
+                else -> items(entry.commands, key = { it }) { command ->
+                    DeckButton(
+                        text = if (entry.runningCommand == command) "Running $command…" else command,
+                        onClick = { onRun(command) },
+                        loading = entry.runningCommand == command,
                         enabled = hasPermission && !entry.refreshing && entry.runningCommand == null,
-                        onRun = { onRun(command) },
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
@@ -188,23 +184,5 @@ private fun ConnectionField(label: String, value: String) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = DeckMuted)
         Text(value, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodyMedium)
-    }
-}
-
-@Composable
-private fun CommandCard(command: String, index: Int, running: Boolean, enabled: Boolean, onRun: () -> Unit) {
-    DeckPanel {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(index.toString().padStart(2, '0'), color = DeckMuted, style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
-            Icon(DeckIcons.Play, contentDescription = null, tint = if (running) DeckCoral else DeckLime, modifier = Modifier.size(20.dp))
-        }
-        Text(command, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.titleMedium)
-        DeckButton(
-            text = if (running) "Running $command…" else "Run $command",
-            onClick = onRun,
-            loading = running,
-            enabled = enabled,
-            modifier = Modifier.fillMaxWidth(),
-        )
     }
 }

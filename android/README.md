@@ -10,7 +10,7 @@ Paired phones can run all commands configured on Linux as the Linux service user
 
 ## UI and architecture
 
-The app uses a fixed dark neo-brutalist theme: charcoal surfaces, lime accents, square controls, strong outlines, and offset panel borders. The device list includes online and paired counts, filters, permission guidance, and scan feedback. Device details expose selectable connection information, refresh controls, command progress, Wake-on-LAN, and device removal with confirmation. Status always includes text rather than relying on color alone. Layouts scroll and support larger system font sizes; content width is constrained on tablets.
+The app uses a fixed dark neo-brutalist theme: charcoal surfaces, violet accents, square controls, strong outlines, and offset panel borders. The device list includes online and paired counts, filters, permission guidance, and scan feedback. Device details expose selectable connection information, refresh controls, standalone command buttons with progress, Wake-on-LAN, and device removal with confirmation. Status always includes text rather than relying on color alone. Layouts scroll and support larger system font sizes; content width is constrained on tablets.
 
 - `data/Device.kt` defines device identity, reachability, saved data, and the repository interface.
 - `data/AndroidDeviceRepository.kt` handles preferences, discovery, HTTP requests, and Wake-on-LAN on the IO dispatcher. Existing saved devices and pairing tokens remain compatible.
