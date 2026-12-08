@@ -1,6 +1,10 @@
 { config, lib, pkgs, ... }:
 let
   cfg = config.services.nixdeck;
+  powerActions = lib.concatMap (action: [
+    "org.freedesktop.login1.${action}"
+    "org.freedesktop.login1.${action}-multiple-sessions"
+  ]) (lib.unique cfg.powerManagement.allowedActions);
   cli = pkgs.writeShellScriptBin "nixdeck" ''
     export PATH=${pkgs.systemd}/bin:$PATH
     export NIXDECK_PORT=${toString cfg.port}
@@ -46,6 +50,19 @@ in
       default = false;
       description = "Open the Nixdeck TCP service and UDP discovery ports.";
     };
+
+    powerManagement.allowedActions = lib.mkOption {
+      type = lib.types.listOf (lib.types.enum [ "power-off" "suspend" ]);
+      default = [ "power-off" "suspend" ];
+      example = [ ];
+      description = ''
+        Power-management actions the nixdeck service user may perform without
+        interactive authentication, including when other users are logged in.
+        Inhibitor locks are still respected. This grants permissions only;
+        configure the corresponding commands separately in services.nixdeck.commands.
+        Set to an empty list to disable these permissions.
+      '';
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -70,6 +87,18 @@ in
 
     networking.firewall.allowedTCPPorts = lib.optionals cfg.openFirewall [ cfg.port ];
     networking.firewall.allowedUDPPorts = lib.optionals cfg.openFirewall [ 5831 ];
+
+    security.polkit = lib.mkIf (powerActions != [ ]) {
+      enable = true;
+      extraConfig = ''
+        polkit.addRule(function(action, subject) {
+          var allowedActions = ${builtins.toJSON powerActions};
+          if (subject.user === "nixdeck" && allowedActions.indexOf(action.id) !== -1) {
+            return polkit.Result.YES;
+          }
+        });
+      '';
+    };
 
     systemd.services.nixdeck = {
       description = "Nixdeck local network service";

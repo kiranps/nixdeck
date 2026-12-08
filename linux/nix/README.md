@@ -45,6 +45,30 @@ services.nixdeck = {
 
 The module installs the CLI, enables `nixdeck.service`, stores pairing state in `/var/lib/nixdeck`, and generates `/etc/nixdeck/commands.json`. `openFirewall` defaults to `false`; when enabled, it opens UDP discovery port `5831` and TCP port `services.nixdeck.port` (default `5832`). The CLI provides `start`, `stop`, `restart`, `status`, `run`, `logs`, `logs -f`, and `pair`; see [the Linux README](../README.md) for details.
 
+### Allow power-management commands
+
+Power-off and suspend permissions are enabled by default when Nixdeck is enabled. To expose the commands, add this to a NixOS configuration module:
+
+```nix
+{ pkgs, ... }: {
+  services.nixdeck = {
+    enable = true;
+    commands = {
+      poweroff = "${pkgs.systemd}/bin/systemctl poweroff";
+      suspend = "${pkgs.systemd}/bin/systemctl suspend";
+    };
+  };
+}
+```
+
+The allowed-actions list defaults to `[ "power-off" "suspend" ]`; each entry is either `"power-off"` or `"suspend"`. Set `services.nixdeck.powerManagement.allowedActions = [];` to disable the grants, or specify a single entry to restrict them. When Nixdeck is enabled and the list is nonempty, the module enables polkit and appends a rule authorizing only those actions for the `nixdeck` user, including their multiple-session variants. Existing host rules are preserved. Inhibitor overrides and unrelated actions receive no grant from this rule. Commands remain explicitly configured, and the system service keeps its unprivileged user and existing hardening.
+
+Update the host flake's Nixdeck input (`nix flake update nixdeck` when that is the input name), then apply the configuration with `sudo nixos-rebuild switch --flake .#YOUR_HOST`. Run those commands from your host configuration directory.
+
+### Check module permissions
+
+Run `nix flake check` from the repository root, or build `.#checks.x86_64-linux.power-management` (use `aarch64-linux` on ARM64). The check evaluates the module's disabled, default, explicit opt-out, individual-action, combined-action, and invalid-action configurations. It also executes the generated JavaScript against a mocked polkit API to verify authorization boundaries and existing-rule composition. It never issues a power command or changes host policy.
+
 ## Publish a release
 
 The GitHub Actions workflow at `.github/workflows/release.yml` runs when a `v*` tag is pushed. The tag version must match `version` in `linux/Cargo.toml`, because the Nix package derives its release URL from that value.

@@ -71,6 +71,28 @@ The module installs the `nixdeck` CLI, enables a system-wide service running as 
 
 The Nix package fetches a versioned musl release archive for x86_64 or ARM64 Linux. Before installing a published release, replace the `lib.fakeHash` placeholders in `nix/release-hashes.nix` with the SRI hashes of its release archives.
 
+### Power-off and suspend permissions
+
+The module grants power-off and suspend permissions by default because the background service cannot show an authentication prompt. In a NixOS configuration module with `pkgs` in its arguments, configure the commands you want to expose:
+
+```nix
+{ pkgs, ... }: {
+  services.nixdeck = {
+    enable = true;
+    commands = {
+      poweroff = "${pkgs.systemd}/bin/systemctl poweroff";
+      suspend = "${pkgs.systemd}/bin/systemctl suspend";
+    };
+  };
+}
+```
+
+`powerManagement.allowedActions` defaults to `[ "power-off" "suspend" ]` and accepts only `"power-off"` and `"suspend"`. Set `services.nixdeck.powerManagement.allowedActions = [];` to disable both permissions, or specify a single entry to allow only that action. It grants the selected logind actions to the `nixdeck` user, including when other users are logged in. Inhibitor locks are still respected; the rule does not grant reboot, hibernate, or permission to override inhibitors. Permission alone does not add a command to Android: commands must also be configured in `services.nixdeck.commands`.
+
+Update the Nixdeck input in your host flake (for example, `nix flake update nixdeck` if the input is named `nixdeck`), then run `sudo nixos-rebuild switch --flake .#YOUR_HOST` from your host configuration directory. The module enables polkit when Nixdeck is enabled and the allowed-actions list is nonempty. The service remains unprivileged and retains its hardening; no sudo rule is needed. Without these permissions, power commands may fail with “interactive authentication” or “Access denied” in the journal.
+
+### Network and pairing
+
 The service sends a JSON announcement every three seconds to broadcast address `255.255.255.255`, UDP port `5831`. It serves pairing and command-list requests on TCP port `5832` by default. Both ports are within the allowed 5000–9000 range. `NIXDECK_PORT`, if set, must also be within that range. Allow both ports on the local firewall.
 
 The service does not print its six-digit pairing code at startup. To print the current code from a separate terminal while the service is running, run:

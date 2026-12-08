@@ -17,5 +17,13 @@
 
       nixosModules.default = import ./linux/nix/nixos-module.nix;
       nixosModules.nixdeck = import ./linux/nix/nixos-module.nix;
+
+      checks = forAllSystems (system:
+        let pkgs = import nixpkgs { inherit system; };
+        in {
+          power-management = import ./linux/nix/tests/power-management.nix {
+            inherit nixpkgs pkgs;
+          };
+        });
     };
 }
