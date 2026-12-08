@@ -96,7 +96,7 @@ For a manually launched service, commands can be configured as a JSON object in 
 }
 ```
 
-Tapping a command name in the app sends that name to Linux. The service looks up its value in `commands.json` and runs that value with `/bin/sh` as the Linux service user. It discards stdout and stderr, stops commands after 30 seconds, and returns no command output to Android. Override the paths with `NIXDECK_COMMANDS_FILE` and `NIXDECK_TOKENS_FILE` if needed.
+Tapping a command name in the app sends that name to Linux. The service looks up its value in `commands.json` and runs it with `/bin/sh` as the Linux service user, with a 30-second timeout. Use `nixdeck logs` to view command stdout and stderr or `nixdeck logs -f` to follow them. With `nixdeck run`, command output appears in the current terminal. Override the paths with `NIXDECK_COMMANDS_FILE` and `NIXDECK_TOKENS_FILE` if needed.
 
 Use **Unpair** in Android to revoke that phone's token on Linux and remove the saved token from the phone. Paired phones can run every command in this file with the Linux service user's permissions. Pairing and command traffic currently uses plain HTTP on the local network, so use the service only on a trusted Wi-Fi network and include only commands you are willing to run from the phone.
 

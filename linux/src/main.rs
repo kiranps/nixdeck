@@ -589,8 +589,8 @@ fn run_command_blocking(command: &str) -> Result<(), CommandError> {
     let mut child = Command::new("/bin/sh")
         .arg("-c")
         .arg(command)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
         .process_group(0)
         .spawn()
         .map_err(CommandError::Start)?;
