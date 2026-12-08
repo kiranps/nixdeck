@@ -4,9 +4,9 @@
 , gnutar
 , gzip
 , version ? (builtins.fromTOML (builtins.readFile ../Cargo.toml)).package.version
-, hashes ? import ./release-hashes.nix { inherit lib; }
 }:
 let
+  hashes = import ./release-hashes.nix { inherit lib; };
   targets = {
     "x86_64-linux" = "x86_64-unknown-linux-musl";
     "aarch64-linux" = "aarch64-unknown-linux-musl";
