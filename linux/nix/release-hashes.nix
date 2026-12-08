@@ -1,6 +1,6 @@
 { lib }:
 {
-  # Hashes for release v0.1.1-alpha.1.
-  "x86_64-linux" = "sha256-cWmfKO9kP1MZ8SHRBq6TiJX6Jew3C3c9mou1ubTvlNo=";
-  "aarch64-linux" = "sha256-jkw6dxmkehFRPhJQjRJ+0hpq2/wnmWFrJ2xFKOkmM9o=";
+  # Hashes for release v0.1.2-alpha.0.
+  "x86_64-linux" = "sha256-BJQ4FcaYslvVk75Ma+Fnx83K50WMsK9U5f61x/OBCX0=";
+  "aarch64-linux" = "sha256-DI104TdnKYy6PeIMslphs0GllhFfbmjtZEeyodeyfXs=";
 }
