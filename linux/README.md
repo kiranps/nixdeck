@@ -6,10 +6,47 @@ This Rust service announces the computer over local-network UDP broadcast, accep
 
 ```sh
 cargo build --release
-./target/release/nixdeck
+./target/release/nixdeck serve
 ```
 
-Running `nixdeck` starts the service when it is not already listening on the configured port. If it is already running, the command reports that and exits without starting another instance. Use this binary as the systemd service's `ExecStart` command.
+`nixdeck serve` runs the foreground service. On NixOS, the systemd unit uses this mode. Running `nixdeck` from the CLI checks the local service and asks systemd to start `nixdeck.service` if needed; starting a system service may require administrator authorization. Running `nixdeck print-token` prints the current pairing code only while the service is running.
+
+## NixOS installation
+
+Add Nixdeck as a flake input and import its NixOS module:
+
+```nix
+{
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    nixdeck.url = "github:kiranps/nixdeck";
+    nixdeck.inputs.nixpkgs.follows = "nixpkgs";
+  };
+
+  outputs = { nixpkgs, nixdeck, ... }: {
+    nixosConfigurations.my-host = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      modules = [
+        nixdeck.nixosModules.default
+        ({ ... }: {
+          services.nixdeck = {
+            enable = true;
+            openFirewall = true;
+            commands = {
+              show_date = "date";
+              list_home = "ls -la ~";
+            };
+          };
+        })
+      ];
+    };
+  };
+}
+```
+
+The module installs the `nixdeck` CLI, enables a system-wide service running as an unprivileged `nixdeck` user, stores paired-device tokens under `/var/lib/nixdeck`, and generates `/etc/nixdeck/commands.json` from the configured commands. Firewall access is opt-in; enabling `openFirewall` opens UDP discovery port `5831` and the configured TCP service port. Commands are shell commands, so only list actions you trust the paired phones to run.
+
+The Nix package fetches a versioned musl release archive for x86_64 or ARM64 Linux. Before installing a published release, replace the `lib.fakeHash` placeholders in `nix/release-hashes.nix` with the SRI hashes of its release archives.
 
 The service sends a JSON announcement every three seconds to broadcast address `255.255.255.255`, UDP port `5831`. It serves pairing and command-list requests on TCP port `5832` by default. Both ports are within the allowed 5000–9000 range. `NIXDECK_PORT`, if set, must also be within that range. Allow both ports on the local firewall.
 
@@ -25,9 +62,9 @@ The command reads the active service over loopback and prints its in-memory pair
 NIXDECK_PORT=5833 nixdeck print-token
 ```
 
-Paired-device tokens are stored in `paired_devices.json` in the current working directory.
+For a manually launched service, paired-device tokens are stored in `paired_devices.json` in its working directory. The NixOS module stores them in `/var/lib/nixdeck/paired_devices.json`.
 
-Commands are configured as a JSON object in `commands.json`, where each key is the display name and each value is the command text:
+For a manually launched service, commands can be configured as a JSON object in `commands.json`, where each key is the display name and each value is the command text:
 
 ```json
 {

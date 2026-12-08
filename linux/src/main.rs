@@ -61,24 +61,48 @@ struct Announcement<'a> {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    if let Some(command) = env::args().nth(1) {
-        match command.as_str() {
-            "print-token" | "token" | "pairing-code" => {
-                let port = configured_service_port()?;
-                let body = local_get(port, "/pairing-code").await?;
-                let response: PairResponse = serde_json::from_str(&body)?;
-                println!("{}", response.token);
-                return Ok(());
-            }
-            _ => return Err("usage: nixdeck [print-token]".into()),
+    match env::args().nth(1).as_deref() {
+        Some("serve") => run_service().await,
+        Some("print-token") => {
+            let port = configured_service_port()?;
+            let body = local_get(port, "/pairing-code").await?;
+            let response: PairResponse = serde_json::from_str(&body)?;
+            println!("{}", response.token);
+            Ok(())
         }
+        Some(_) => Err("usage: nixdeck [serve|print-token]".into()),
+        None => start_system_service().await,
     }
+}
 
+async fn start_system_service() -> Result<(), Box<dyn std::error::Error>> {
     let service_port = configured_service_port()?;
     if service_is_running(service_port).await {
         println!("Nixdeck service is already running.");
         return Ok(());
     }
+
+    let status = Command::new("systemctl")
+        .args(["start", "nixdeck.service"])
+        .status()?;
+    if !status.success() {
+        return Err(
+            "could not start nixdeck.service; check systemd authorization and service status"
+                .into(),
+        );
+    }
+    for _ in 0..100 {
+        if service_is_running(service_port).await {
+            println!("Nixdeck service started.");
+            return Ok(());
+        }
+        time::sleep(Duration::from_millis(100)).await;
+    }
+    Err("nixdeck.service did not become ready".into())
+}
+
+async fn run_service() -> Result<(), Box<dyn std::error::Error>> {
+    let service_port = configured_service_port()?;
 
     let name = env::var("NIXDECK_NAME").unwrap_or_else(|_| "Nixdeck computer".into());
     let hostname = env::var("HOSTNAME").unwrap_or_else(|_| "linux".into());
