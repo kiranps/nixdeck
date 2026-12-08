@@ -1,0 +1,291 @@
+package com.kiran.nixdeck.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.kiran.nixdeck.data.Device
+import com.kiran.nixdeck.data.DeviceRepository
+import com.kiran.nixdeck.data.DeviceStatus
+import com.kiran.nixdeck.data.SavedDevices
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+data class DeviceUiState(
+    val device: Device,
+    val paired: Boolean = false,
+    val status: DeviceStatus = DeviceStatus.Unknown,
+    val commands: List<String> = emptyList(),
+    val refreshing: Boolean = false,
+    val runningCommand: String? = null,
+    val waking: Boolean = false,
+    val checkedAt: Long? = null,
+    val error: String? = null,
+)
+
+data class PairingState(
+    val deviceKey: String,
+    val code: String = "",
+    val submitting: Boolean = false,
+    val error: String? = null,
+)
+
+data class DevicesUiState(
+    val devices: List<DeviceUiState> = emptyList(),
+    val loading: Boolean = true,
+    val scanning: Boolean = false,
+    val hasPermission: Boolean = false,
+    val selectedKey: String? = null,
+    val pairing: PairingState? = null,
+    val scanError: String? = null,
+    val message: String? = null,
+) {
+    val selectedDevice: DeviceUiState? get() = devices.find { it.device.key == selectedKey }
+}
+
+/** Owns operations across configuration changes; composables only render state and send actions. */
+class DevicesViewModel(private val repository: DeviceRepository) : ViewModel() {
+    private val mutableState = MutableStateFlow(DevicesUiState())
+    val state = mutableState.asStateFlow()
+    private val tokens = mutableMapOf<String, String>()
+    private val refreshJobs = mutableMapOf<String, Job>()
+    private val refreshVersions = mutableMapOf<String, Long>()
+    private var nextRefreshVersion = 0L
+    private val removedDuringScan = mutableSetOf<String>()
+    private val saveMutex = Mutex()
+
+    init {
+        viewModelScope.launch {
+            try {
+                val saved = repository.load()
+                tokens.putAll(saved.tokens)
+                mutableState.update { current ->
+                    current.copy(
+                        loading = false,
+                        devices = saved.devices.distinctBy { it.key }.sortedBy { it.name.lowercase() }
+                            .map { DeviceUiState(it, paired = it.address in tokens) },
+                    )
+                }
+                if (state.value.hasPermission) scan()
+            } catch (error: Exception) {
+                error.rethrowCancellation()
+                mutableState.update { it.copy(loading = false, scanError = "Could not load saved devices.") }
+            }
+        }
+    }
+
+    fun setPermission(granted: Boolean) {
+        val changed = state.value.hasPermission != granted
+        mutableState.update { it.copy(hasPermission = granted) }
+        if (granted && changed && !state.value.loading) scan()
+    }
+
+    fun scan() {
+        if (state.value.scanning || state.value.loading || !state.value.hasPermission) return
+        removedDuringScan.clear()
+        mutableState.update { it.copy(scanning = true, scanError = null) }
+        viewModelScope.launch {
+            try {
+                // Check saved devices while listening for broadcasts, so paired devices respond quickly.
+                state.value.devices.forEach { refresh(it.device.key) }
+                val discovered = repository.discover()
+                discovered.filterNot { it.key in removedDuringScan }.forEach { device ->
+                    val previous = state.value.devices.find { it.device.key == device.key }
+                    if (previous != null && previous.device.address != device.address) {
+                        refreshJobs.remove(device.key)?.cancel()
+                        tokens.remove(previous.device.address)?.let { tokens[device.address] = it }
+                    }
+                    mutableState.update { current ->
+                        val entry = (previous ?: DeviceUiState(device)).copy(
+                            device = device,
+                            paired = device.address in tokens,
+                            status = DeviceStatus.Online,
+                            refreshing = refreshJobs[device.key]?.isActive == true,
+                        )
+                        current.copy(devices = (current.devices.filterNot { it.device.key == device.key } + entry)
+                            .sortedBy { it.device.name.lowercase() })
+                    }
+                }
+                persist()
+                state.value.devices.mapNotNull { refresh(it.device.key) }.forEach { it.join() }
+            } catch (error: Exception) {
+                error.rethrowCancellation()
+                mutableState.update { it.copy(scanError = error.message ?: "Could not scan this network. Try again.") }
+            } finally {
+                mutableState.update { it.copy(scanning = false) }
+            }
+        }
+    }
+
+    fun openDevice(key: String) {
+        mutableState.update { it.copy(selectedKey = key) }
+        refresh(key)
+    }
+
+    fun goBack() {
+        mutableState.update { it.copy(selectedKey = null) }
+    }
+
+    fun refreshSelected() {
+        state.value.selectedKey?.let(::refresh)
+    }
+
+    private fun refresh(key: String): Job? {
+        if (!state.value.hasPermission) return null
+        refreshJobs[key]?.takeIf { it.isActive }?.let { return it }
+        val entry = state.value.devices.find { it.device.key == key } ?: return null
+        val token = tokens[entry.device.address]
+        val version = ++nextRefreshVersion
+        refreshVersions[key] = version
+        updateDevice(key) { it.copy(refreshing = true, error = null) }
+        return viewModelScope.launch {
+            try {
+                val result = repository.check(entry.device, token)
+                updateDevice(key) { current ->
+                    if (current.device.address != entry.device.address || refreshVersions[key] != version) current
+                    else current.copy(
+                        status = result.status, commands = result.commands,
+                        error = result.error, checkedAt = System.currentTimeMillis(),
+                    )
+                }
+            } catch (error: Exception) {
+                error.rethrowCancellation()
+                if (refreshVersions[key] == version) {
+                    updateDevice(key) { it.copy(error = error.message ?: "Could not refresh this device.") }
+                }
+            } finally {
+                if (refreshVersions[key] == version) updateDevice(key) { it.copy(refreshing = false) }
+            }
+        }.also { refreshJobs[key] = it }
+    }
+
+    fun showPairing() {
+        val entry = state.value.selectedDevice ?: return
+        if (entry.status != DeviceStatus.Online) return
+        mutableState.update { it.copy(pairing = PairingState(entry.device.key)) }
+    }
+
+    fun dismissPairing() {
+        if (state.value.pairing?.submitting == true) return
+        mutableState.update { it.copy(pairing = null) }
+    }
+
+    fun setPairingCode(code: String) {
+        mutableState.update { current ->
+            current.copy(pairing = current.pairing?.copy(
+                code = code.filter { it in '0'..'9' }.take(6), error = null,
+            ))
+        }
+    }
+
+    fun pair() {
+        val pairing = state.value.pairing ?: return
+        if (pairing.code.length != 6 || pairing.submitting) return
+        val entry = state.value.devices.find { it.device.key == pairing.deviceKey } ?: return
+        mutableState.update { it.copy(pairing = pairing.copy(submitting = true, error = null)) }
+        viewModelScope.launch {
+            try {
+                val token = repository.pair(entry.device, pairing.code)
+                tokens[entry.device.address] = token
+                refreshJobs.remove(entry.device.key)?.cancel()
+                updateDevice(entry.device.key) { it.copy(paired = true) }
+                persist()
+                mutableState.update { it.copy(pairing = null, message = "Paired with ${entry.device.name}.") }
+                refresh(entry.device.key)
+            } catch (error: Exception) {
+                error.rethrowCancellation()
+                mutableState.update { it.copy(pairing = pairing.copy(error = error.message ?: "Pairing failed. Try again.")) }
+            }
+        }
+    }
+
+    fun runCommand(command: String) {
+        val entry = state.value.selectedDevice ?: return
+        val token = tokens[entry.device.address] ?: return
+        if (entry.status != DeviceStatus.Online || entry.refreshing || entry.runningCommand != null || command !in entry.commands) return
+        val key = entry.device.key
+        updateDevice(key) { it.copy(runningCommand = command, error = null) }
+        viewModelScope.launch {
+            try {
+                repository.run(entry.device, token, command)
+                mutableState.update { it.copy(message = "$command completed.") }
+            } catch (error: Exception) {
+                error.rethrowCancellation()
+                updateDevice(key) { it.copy(error = error.message ?: "Could not run command.") }
+            } finally {
+                updateDevice(key) { it.copy(runningCommand = null) }
+            }
+        }
+    }
+
+    fun wakeDevice() {
+        val entry = state.value.selectedDevice ?: return
+        if (!state.value.hasPermission || !entry.device.canWake || entry.waking) return
+        val key = entry.device.key
+        updateDevice(key) { it.copy(waking = true, error = null) }
+        viewModelScope.launch {
+            try {
+                repository.wake(entry.device)
+                mutableState.update { it.copy(message = "Wake signal sent. Refresh in a moment to check the device.") }
+            } catch (error: Exception) {
+                error.rethrowCancellation()
+                updateDevice(key) { it.copy(error = error.message ?: "Could not send wake signal.") }
+            } finally {
+                updateDevice(key) { it.copy(waking = false) }
+            }
+        }
+    }
+
+    fun removeDevice() {
+        val entry = state.value.selectedDevice ?: return
+        val key = entry.device.key
+        val token = tokens.remove(entry.device.address)
+        removedDuringScan.add(key)
+        refreshVersions.remove(key)
+        refreshJobs.remove(key)?.cancel()
+        mutableState.update { current -> current.copy(
+            devices = current.devices.filterNot { it.device.key == key },
+            selectedKey = null, pairing = null, message = "${entry.device.name} removed.",
+        ) }
+        persist()
+        if (token != null && entry.status == DeviceStatus.Online) {
+            viewModelScope.launch {
+                try {
+                    repository.revoke(entry.device, token)
+                } catch (error: Exception) {
+                    error.rethrowCancellation()
+                    // Removing a local device must not depend on its current reachability.
+                }
+            }
+        }
+    }
+
+    fun dismissMessage() { mutableState.update { it.copy(message = null) } }
+
+    private fun updateDevice(key: String, transform: (DeviceUiState) -> DeviceUiState) {
+        mutableState.update { current -> current.copy(
+            devices = current.devices.map { if (it.device.key == key) transform(it) else it },
+        ) }
+    }
+
+    private fun persist() {
+        val saved = SavedDevices(state.value.devices.map { it.device }, tokens.toMap())
+        viewModelScope.launch {
+            saveMutex.withLock {
+                try { repository.save(saved) }
+                catch (error: Exception) {
+                    error.rethrowCancellation()
+                    mutableState.update { it.copy(message = "Could not save devices. Try again.") }
+                }
+            }
+        }
+    }
+}
+
+private fun Exception.rethrowCancellation() {
+    if (this is CancellationException) throw this
+}

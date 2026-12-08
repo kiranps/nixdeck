@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <style name="Theme.Nixdeck" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.Nixdeck" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowBackground">#101113</item>
+        <item name="android:colorAccent">#D6FC52</item>
+    </style>
 </resources>

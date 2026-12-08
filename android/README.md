@@ -7,3 +7,14 @@ On launch, the app shows previously discovered computers and scans the local net
 Select **Pair**, then enter the six-digit code printed in the Linux service terminal. The app saves the pairing token on the phone, displays the command names from the Linux `commands.json` file, and runs a configured command when you tap its button. Linux discards command output. Select **Remove device** to delete the saved device and pairing token from the phone, even when offline. When the device is online, the app also attempts to revoke the token on Linux. Removing an offline device does not revoke its token on Linux. A later network scan can discover the device again.
 
 Paired phones can run all commands configured on Linux as the Linux service user. The service uses plain HTTP on the local network. Use it only on a trusted Wi-Fi network and configure only commands you are willing to run from the phone.
+
+## UI and architecture
+
+The app uses a fixed dark neo-brutalist theme: charcoal surfaces, lime accents, square controls, strong outlines, and offset panel borders. The device list includes online and paired counts, filters, permission guidance, and scan feedback. Device details expose selectable connection information, refresh controls, command progress, Wake-on-LAN, and device removal with confirmation. Status always includes text rather than relying on color alone. Layouts scroll and support larger system font sizes; content width is constrained on tablets.
+
+- `data/Device.kt` defines device identity, reachability, saved data, and the repository interface.
+- `data/AndroidDeviceRepository.kt` handles preferences, discovery, HTTP requests, and Wake-on-LAN on the IO dispatcher. Existing saved devices and pairing tokens remain compatible.
+- `ui/DevicesViewModel.kt` owns immutable screen state and operations across configuration changes. It serializes saves, handles coroutine cancellation, migrates pairing tokens when an address changes, and prevents stale refreshes or scans from restoring removed devices.
+- `ui/` contains the app shell, device list, details, pairing dialog, and Android Studio previews. `ui/components/` and `ui/theme/` contain shared controls and design tokens.
+
+Run `./gradlew testDebugUnitTest lintDebug assembleDebug` for unit tests, static checks, and the debug build. With an Android device connected, run `./gradlew connectedDebugAndroidTest` to check navigation, pull-to-refresh, and offline removal. The UI tests use an in-memory repository and do not run commands on real computers.
