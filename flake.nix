@@ -11,11 +11,11 @@
       packages = forAllSystems (system:
         let pkgs = import nixpkgs { inherit system; };
         in {
-          default = pkgs.callPackage ./nix/package.nix { };
-          nixdeck = pkgs.callPackage ./nix/package.nix { };
+          default = pkgs.callPackage ./linux/nix/package.nix { };
+          nixdeck = pkgs.callPackage ./linux/nix/package.nix { };
         });
 
-      nixosModules.default = import ./nix/nixos-module.nix;
-      nixosModules.nixdeck = import ./nix/nixos-module.nix;
+      nixosModules.default = import ./linux/nix/nixos-module.nix;
+      nixosModules.nixdeck = import ./linux/nix/nixos-module.nix;
     };
 }

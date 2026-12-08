@@ -3,7 +3,7 @@
 , fetchurl
 , gnutar
 , gzip
-, version ? (builtins.fromTOML (builtins.readFile ../linux/Cargo.toml)).package.version
+, version ? (builtins.fromTOML (builtins.readFile ../Cargo.toml)).package.version
 , hashes ? import ./release-hashes.nix { inherit lib; }
 }:
 let

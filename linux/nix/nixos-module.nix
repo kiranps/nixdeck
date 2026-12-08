@@ -14,7 +14,7 @@ in
     package = lib.mkOption {
       type = lib.types.package;
       default = pkgs.callPackage ./package.nix { };
-      defaultText = lib.literalExpression "pkgs.callPackage ./nix/package.nix { }";
+      defaultText = lib.literalExpression "pkgs.callPackage ./linux/nix/package.nix { }";
       description = "The Nixdeck release package to install and run.";
     };
 
