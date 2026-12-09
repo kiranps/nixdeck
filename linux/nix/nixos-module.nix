@@ -5,6 +5,14 @@ let
     "org.freedesktop.login1.${action}"
     "org.freedesktop.login1.${action}-multiple-sessions"
   ]) (lib.unique cfg.powerManagement.allowedActions);
+  desktopEnabled = cfg.desktopControls.user != null;
+  desktopActions = {
+    volume_up = "${pkgs.wireplumber}/bin/wpctl set-volume --limit 1.0 @DEFAULT_AUDIO_SINK@ 5%+";
+    volume_down = "${pkgs.wireplumber}/bin/wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-";
+    mute = "${pkgs.wireplumber}/bin/wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle";
+    lock = "${pkgs.systemd}/bin/loginctl lock-session auto";
+  };
+  desktopUnits = map (name: "nixdeck-desktop-${name}.service") (builtins.attrNames desktopActions);
   cli = pkgs.writeShellScriptBin "nixdeck" ''
     export PATH=${pkgs.systemd}/bin:$PATH
     export NIXDECK_PORT=${toString cfg.port}
@@ -51,6 +59,18 @@ in
       description = "Open the Nixdeck TCP service and UDP discovery ports.";
     };
 
+    desktopControls.user = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "alice";
+      description = ''
+        Desktop user whose PipeWire output and graphical session paired phones
+        may control. Adds volume_up, volume_down, mute, and lock commands.
+        The user must be logged in; the desktop must support logind locking.
+        Null disables desktop controls.
+      '';
+    };
+
     powerManagement.allowedActions = lib.mkOption {
       type = lib.types.listOf (lib.types.enum [ "power-off" "suspend" ]);
       default = [ "power-off" "suspend" ];
@@ -71,7 +91,18 @@ in
         assertion = cfg.port >= 5000 && cfg.port <= 9000;
         message = "services.nixdeck.port must be between 5000 and 9000.";
       }
+      {
+        assertion = !desktopEnabled || (cfg.desktopControls.user != "root"
+          && cfg.desktopControls.user != "nixdeck"
+          && builtins.hasAttr cfg.desktopControls.user config.users.users
+          && config.users.users.${cfg.desktopControls.user}.isNormalUser);
+        message = "services.nixdeck.desktopControls.user must name a configured normal desktop user.";
+      }
     ];
+
+    services.nixdeck.commands = lib.mkIf desktopEnabled (lib.mapAttrs (name: _: lib.mkDefault
+      "${pkgs.systemd}/bin/systemctl --no-ask-password start nixdeck-desktop-${name}.service"
+    ) desktopActions);
 
     environment.systemPackages = [ cli ];
     environment.etc."nixdeck/commands.json".text = builtins.toJSON cfg.commands;
@@ -88,7 +119,7 @@ in
     networking.firewall.allowedTCPPorts = lib.optionals cfg.openFirewall [ cfg.port ];
     networking.firewall.allowedUDPPorts = lib.optionals cfg.openFirewall [ 5831 ];
 
-    security.polkit = lib.mkIf (powerActions != [ ]) {
+    security.polkit = lib.mkIf (powerActions != [ ] || desktopEnabled) {
       enable = true;
       extraConfig = ''
         polkit.addRule(function(action, subject) {
@@ -97,10 +128,38 @@ in
             return polkit.Result.YES;
           }
         });
+      '' + lib.optionalString desktopEnabled ''
+        polkit.addRule(function(action, subject) {
+          var units = ${builtins.toJSON desktopUnits};
+          if (subject.user === "nixdeck"
+              && action.id === "org.freedesktop.systemd1.manage-units"
+              && action.lookup("verb") === "start"
+              && units.indexOf(action.lookup("unit")) !== -1) {
+            return polkit.Result.YES;
+          }
+        });
       '';
     };
 
-    systemd.services.nixdeck = {
+    systemd.services = (lib.optionalAttrs desktopEnabled (lib.mapAttrs' (name: command:
+      lib.nameValuePair "nixdeck-desktop-${name}" {
+        description = "Nixdeck desktop action: ${name}";
+        serviceConfig = {
+          Type = "oneshot";
+          User = cfg.desktopControls.user;
+          NoNewPrivileges = true;
+          PrivateTmp = true;
+          ProtectSystem = "strict";
+          ProtectHome = true;
+          TimeoutStartSec = 10;
+        };
+        script = ''
+          export XDG_RUNTIME_DIR="/run/user/$(${pkgs.coreutils}/bin/id -u)"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+          exec ${command}
+        '';
+      }
+    ) desktopActions)) // { nixdeck = {
       description = "Nixdeck local network service";
       wantedBy = [ "multi-user.target" ];
       wants = [ "network-online.target" ];
@@ -128,6 +187,6 @@ in
         NIXDECK_TOKENS_FILE = "/var/lib/nixdeck/paired_devices.json";
         HOSTNAME = config.networking.hostName;
       };
-    };
+    }; };
   };
 }

@@ -20,13 +20,17 @@ nix build .#nixdeck
 
 The package fetches a prebuilt release archive for the host architecture. It supports `x86_64-linux` and `aarch64-linux`. The entries in `release-hashes.nix` must contain the real SRI hashes for that release; `lib.fakeHash` placeholders intentionally fail the fetch hash check.
 
-After the tagged GitHub release has finished publishing its archives and `.sha256` files, check out the tagged commit and run this from `linux/` to fetch both checksums and regenerate `nix/release-hashes.nix`:
+After the tagged GitHub release has finished publishing its archives and `.sha256` files, run this from `linux/` on a branch whose `HEAD` is the tagged commit to fetch both checksums, regenerate `nix/release-hashes.nix`, commit it, and push the commit:
 
 ```sh
 make update-release-hashes
 ```
 
-The target requires `HEAD` to have an exact `v*` tag matching the version in `Cargo.toml`, and requires `make`, `curl`, `git`, `nix`, and standard POSIX utilities on `PATH`. It only replaces the hash file after it has fetched and converted both architecture checksums successfully.
+The target requires `HEAD` to have an exact `v*` tag matching the version in `Cargo.toml`, an attached branch with a configured upstream, Git commit identity, push credentials, and `make`, `curl`, `git`, `nix`, and standard POSIX utilities on `PATH`. A detached tag checkout is rejected before changing the hash file.
+
+It only replaces the hash file after it has fetched and converted both architecture checksums successfully. It commits only `nix/release-hashes.nix`, preserving unrelated staged changes, then pushes `HEAD` to that branch's configured upstream without forcing or pushing tags. If the hashes already match `HEAD`, it skips the commit and push. If pushing fails, the target reports the failure, keeps the local commit, and prints the push command to retry; retry that command rather than rerunning the target, since the new commit is no longer at the release tag.
+
+Test the automation from the repository root with `python3 -B -m unittest discover -s linux/tests -v`. The tests use temporary repositories, a local remote, and mocked downloads and hash conversion; they do not push to GitHub or change this checkout's release hashes.
 
 ## Install the NixOS module
 
@@ -82,25 +86,8 @@ The GitHub Actions workflow at `.github/workflows/release.yml` runs when a `v*` 
    ```
 
 3. The workflow cross-builds `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl`, then publishes `nixdeck-vVERSION-TARGET.tar.gz` archives and `.sha256` checksum files to the GitHub release.
-4. After the release workflow succeeds, convert each archive's SHA-256 hex digest to Nix SRI format:
-
-   ```sh
-   # Download the matching .sha256 release asset first.
-   digest="$(awk '{print $1}' nixdeck-v0.1.0-x86_64-unknown-linux-musl.tar.gz.sha256)"
-   nix hash convert --hash-algo sha256 --to sri "$digest"
-   ```
-
-5. Edit `release-hashes.nix` and replace each `lib.fakeHash` with the SRI hash converted from that architecture's matching archive checksum. For example, set `"x86_64-linux"` to the hash from the `x86_64-unknown-linux-musl` archive, and `"aarch64-linux"` to the hash from the `aarch64-unknown-linux-musl` archive:
-
-   ```nix
-   { lib }:
-   {
-     "x86_64-linux" = "sha256-...";
-     "aarch64-linux" = "sha256-...";
-   }
-   ```
-
-   These hashes identify the exact compressed release archives downloaded by the Nix derivation, so use the archive checksum for each target, not the checksum of the extracted executable. Then build the package for each supported system (or evaluate it on matching builders) to confirm the URLs and hashes work. Commit and push this hash update after the release tag; it makes the release installable through Nix.
+4. After the release workflow succeeds, run `make update-release-hashes` from `linux/` on the branch still at the release tag, with its upstream configured. The target fetches the archive checksums for both architectures, converts them to SRI hashes, commits the updated hash file, and pushes it to the upstream branch.
+5. Build the package for each supported system (or evaluate it on matching builders) to confirm the URLs and hashes work. These hashes identify the compressed release archives, rather than the extracted executables.
 
 Because the release assets are created before their hashes are known, the hash-update commit follows the release tag. Build from that commit (or a later branch revision) so the package contains the real hashes:
 

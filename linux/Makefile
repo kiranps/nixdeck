@@ -13,6 +13,14 @@ update-release-hashes:
 	if [ "$$version" != "$$cargo_version" ]; then \
 		echo "error: tag $$tag does not match Cargo.toml version $$cargo_version" >&2; exit 1; \
 	fi; \
+	branch="$$(git symbolic-ref --quiet --short HEAD)" || { \
+		echo "error: switch to a branch at $$tag before updating release hashes" >&2; exit 1; \
+	}; \
+	git rev-parse --verify '@{upstream}' >/dev/null 2>&1 || { \
+		echo "error: branch $$branch must have a configured upstream before updating release hashes" >&2; exit 1; \
+	}; \
+	remote="$$(git config --get "branch.$$branch.remote")"; \
+	upstream_ref="$$(git config --get "branch.$$branch.merge")"; \
 	get_hash() { \
 		target="$$1"; \
 		archive="nixdeck-$${tag}-$${target}.tar.gz"; \
@@ -38,4 +46,13 @@ update-release-hashes:
 		printf '}\n'; \
 	} > "$$tmp_file"; \
 	mv "$$tmp_file" nix/release-hashes.nix; \
-	echo "Updated nix/release-hashes.nix for $$tag"
+	if git diff --quiet HEAD -- nix/release-hashes.nix; then \
+		echo "Release hashes for $$tag are already current; nothing to commit or push"; \
+		exit 0; \
+	fi; \
+	git commit --only --message "build(nix): update release hashes for $$tag" -- nix/release-hashes.nix; \
+	if ! git push "$$remote" "HEAD:$$upstream_ref"; then \
+		echo "error: hashes committed locally but push failed; retry: git push '$$remote' 'HEAD:$$upstream_ref'" >&2; \
+		exit 1; \
+	fi; \
+	echo "Updated, committed, and pushed nix/release-hashes.nix for $$tag"

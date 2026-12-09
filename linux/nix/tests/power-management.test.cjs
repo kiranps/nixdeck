@@ -24,8 +24,9 @@ function loadRules(source) {
   return rules;
 }
 
-function authorize(rules, action, user) {
-  return rules.map(rule => rule({ id: action }, { user })).find(result => result !== undefined);
+function authorize(rules, action, user, details = {}) {
+  return rules.map(rule => rule({ id: action, lookup: key => details[key] }, { user }))
+    .find(result => result !== undefined);
 }
 
 const baselineRules = loadRules(fixtures.baseline);
@@ -49,3 +50,25 @@ assert.equal(mergedRules.length, baselineRules.length + 2);
 assert.equal(authorize(mergedRules, "example.host-action", "desktop-user"), "yes");
 assert.equal(authorize(mergedRules, prefix + "suspend", "nixdeck"), "yes");
 console.log("Nixdeck power-management policy checks passed.");
+
+const desktopRules = loadRules(fixtures.desktop);
+for (const user of ["nixdeck", "alice", "root", "nixdeck-other"]) {
+  for (const unit of ["nixdeck-desktop-volume_up.service", "nixdeck-desktop-volume_down.service",
+    "nixdeck-desktop-mute.service", "nixdeck-desktop-lock.service", "sshd.service",
+    "nixdeck.service", "nixdeck-desktop-shell.service", undefined]) {
+    for (const verb of ["start", "stop", "restart", "reload", undefined]) {
+      const expected = user === "nixdeck" && verb === "start" && [
+        "nixdeck-desktop-volume_up.service", "nixdeck-desktop-volume_down.service",
+        "nixdeck-desktop-mute.service", "nixdeck-desktop-lock.service",
+      ].includes(unit) ? "yes" : undefined;
+      assert.equal(authorize(desktopRules, "org.freedesktop.systemd1.manage-units", user,
+        { unit, verb }), expected, `${user}: ${verb} ${unit}`);
+      assert.equal(authorize(desktopRules, "org.freedesktop.systemd1.manage-unit-files", user,
+        { unit, verb }), undefined);
+    }
+  }
+  for (const action of actions) {
+    assert.equal(authorize(desktopRules, prefix + action, user), undefined);
+  }
+}
+console.log("Nixdeck desktop-control policy checks passed.");

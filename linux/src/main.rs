@@ -563,6 +563,17 @@ async fn handle_client(
                     .await?;
                     return Ok(());
                 }
+                Err(CommandError::Exit(status)) => {
+                    respond(
+                        &mut stream,
+                        500,
+                        "Internal Server Error",
+                        &serde_json::json!({ "error": format!("command failed: {status}") })
+                            .to_string(),
+                    )
+                    .await?;
+                    return Ok(());
+                }
             }
             respond(&mut stream, 204, "No Content", "").await?;
         }
@@ -574,6 +585,7 @@ async fn handle_client(
 enum CommandError {
     Start(std::io::Error),
     Timeout,
+    Exit(std::process::ExitStatus),
 }
 
 async fn run_command(command: &str) -> Result<(), CommandError> {
@@ -596,19 +608,19 @@ fn run_command_blocking(command: &str) -> Result<(), CommandError> {
         .map_err(CommandError::Start)?;
     let process_group = child.id() as i32;
     let deadline = Instant::now() + Duration::from_secs(30);
-    let timed_out;
+    let status;
 
     loop {
         match child.try_wait().map_err(CommandError::Start)? {
-            Some(_) => {
-                timed_out = false;
+            Some(exit_status) => {
+                status = Some(exit_status);
                 break;
             }
             None if Instant::now() >= deadline => {
                 unsafe { libc::kill(-process_group, libc::SIGKILL) };
                 let _ = child.kill();
                 let _ = child.wait();
-                timed_out = true;
+                status = None;
                 break;
             }
             None => thread::sleep(Duration::from_millis(50)),
@@ -616,10 +628,34 @@ fn run_command_blocking(command: &str) -> Result<(), CommandError> {
     }
     // End background descendants left by a configured shell command.
     unsafe { libc::kill(-process_group, libc::SIGKILL) };
-    if timed_out {
-        return Err(CommandError::Timeout);
+    match status {
+        None => Err(CommandError::Timeout),
+        Some(status) if !status.success() => Err(CommandError::Exit(status)),
+        Some(_) => Ok(()),
     }
-    Ok(())
+}
+
+#[cfg(test)]
+mod command_tests {
+    use super::*;
+
+    #[test]
+    fn successful_command_succeeds() {
+        assert!(run_command_blocking("exit 0").is_ok());
+    }
+
+    #[test]
+    fn failed_command_preserves_exit_status() {
+        assert!(matches!(run_command_blocking("exit 7"),
+            Err(CommandError::Exit(status)) if status.code() == Some(7)));
+    }
+
+    #[test]
+    fn terminated_command_fails() {
+        use std::os::unix::process::ExitStatusExt;
+        assert!(matches!(run_command_blocking("kill -TERM $$"),
+            Err(CommandError::Exit(status)) if status.signal() == Some(libc::SIGTERM)));
+    }
 }
 
 fn random_token() -> Result<String, std::io::Error> {

@@ -52,12 +52,31 @@ let
     powerManagement.allowedActions = [ "power-off" "suspend" ];
   };
   service = both.systemd.services.nixdeck.serviceConfig;
+  desktop = evaluateWith [ {
+    users.users.alice.isNormalUser = true;
+  } ] {
+    enable = true;
+    powerManagement.allowedActions = [ ];
+    desktopControls.user = "alice";
+  };
+  desktopOverride = evaluateWith [ {
+    users.users.alice.isNormalUser = true;
+  } ] {
+    enable = true;
+    desktopControls.user = "alice";
+    commands.mute = "custom-mute";
+  };
+  invalidDesktopUsers = map (user: evaluate {
+    enable = true;
+    desktopControls.user = user;
+  }) [ "root" "nixdeck" "missing-user" ];
   fixtures = pkgs.writeText "nixdeck-power-management-policies.json" (builtins.toJSON {
     baseline = disabled.security.polkit.extraConfig;
     powerOff = powerOff.security.polkit.extraConfig;
     suspend = suspend.security.polkit.extraConfig;
     both = defaults.security.polkit.extraConfig;
     merged = merged.security.polkit.extraConfig;
+    desktop = desktop.security.polkit.extraConfig;
   });
 in
 assert !(lib.hasInfix ''subject.user === "nixdeck"'' disabled.security.polkit.extraConfig);
@@ -75,6 +94,22 @@ assert service.NoNewPrivileges && service.PrivateTmp && service.ProtectHome;
 assert service.ProtectSystem == "strict";
 assert service.ReadWritePaths == [ "/var/lib/nixdeck" ];
 assert both.services.nixdeck.commands == { };
+assert !builtins.hasAttr "nixdeck-desktop-mute" defaults.systemd.services;
+assert desktop.security.polkit.enable;
+assert desktop.systemd.services.nixdeck.serviceConfig.User == "nixdeck";
+assert desktopOverride.services.nixdeck.commands.mute == "custom-mute";
+assert builtins.all (host: builtins.any (check:
+  !check.assertion && lib.hasPrefix "services.nixdeck.desktopControls.user" check.message
+) host.assertions) invalidDesktopUsers;
+assert builtins.attrNames desktop.services.nixdeck.commands == [ "lock" "mute" "volume_down" "volume_up" ];
+assert builtins.all (name:
+  let unit = desktop.systemd.services."nixdeck-desktop-${name}";
+  in unit.serviceConfig.User == "alice"
+    && unit.serviceConfig.Type == "oneshot"
+    && unit.serviceConfig.NoNewPrivileges
+    && unit.serviceConfig.ProtectHome
+    && unit.wantedBy == [ ]
+) [ "lock" "mute" "volume_down" "volume_up" ];
 pkgs.runCommand "nixdeck-power-management-check" {
   nativeBuildInputs = [ pkgs.nodejs ];
 } ''

@@ -8,6 +8,12 @@ Select **Pair**, then enter the six-digit code printed in the Linux service term
 
 Paired phones can run all commands configured on Linux as the Linux service user. The service uses plain HTTP on the local network. Use it only on a trusted Wi-Fi network and configure only commands you are willing to run from the phone.
 
+On NixOS, setting `services.nixdeck.desktopControls.user` to the desktop login
+adds `volume_up`, `volume_down`, `mute`, and `lock` buttons through the existing
+command list. Refresh the device after applying the host configuration. See
+[desktop control setup](../linux/README.md#volume-mute-and-screen-lock) for
+requirements and permissions.
+
 ## UI and architecture
 
 The app uses a fixed dark neo-brutalist theme: charcoal surfaces, violet accents, square controls, strong outlines, and offset panel borders. The device list includes online and paired counts, filters, permission guidance, and scan feedback. Device details expose selectable connection information, refresh controls, standalone command buttons with progress, Wake-on-LAN, and device removal with confirmation. Status always includes text rather than relying on color alone. Layouts scroll and support larger system font sizes; content width is constrained on tablets.

@@ -91,6 +91,35 @@ The module grants power-off and suspend permissions by default because the backg
 
 Update the Nixdeck input in your host flake (for example, `nix flake update nixdeck` if the input is named `nixdeck`), then run `sudo nixos-rebuild switch --flake .#YOUR_HOST` from your host configuration directory. The module enables polkit when Nixdeck is enabled and the allowed-actions list is nonempty. The service remains unprivileged and retains its hardening; no sudo rule is needed. Without these permissions, power commands may fail with “interactive authentication” or “Access denied” in the journal.
 
+### Volume, mute, and screen lock
+
+Set the desktop account in your NixOS configuration to add four Android command
+buttons automatically:
+
+```nix
+services.nixdeck = {
+  enable = true;
+  desktopControls.user = "alice"; # Your existing desktop login
+};
+```
+
+After rebuilding NixOS, refresh the device in Android. `volume_up` and
+`volume_down` adjust the default PipeWire output by five percentage points;
+volume increases are capped at 100%. `mute` toggles that output's mute state.
+`lock` asks logind to lock the selected user's graphical session. The desktop
+must handle logind lock requests (for example, GNOME or KDE; custom compositors
+may need a configured lock handler). The user must be logged in with PipeWire
+and WirePlumber available for audio controls.
+
+The default is `desktopControls.user = null`, which adds no desktop actions.
+The network service continues running as `nixdeck`. Separate fixed oneshot
+services run these actions as the selected desktop user; polkit allows Nixdeck
+to start only those four units. No sudo rule or general service-management
+permission is added. Existing entries in `services.nixdeck.commands` override
+the generated commands with the same names. Action failures are reported to
+Android; detailed desktop-action logs are available with, for example,
+`journalctl -u nixdeck-desktop-mute.service`.
+
 ### Network and pairing
 
 The service sends a JSON announcement every three seconds to broadcast address `255.255.255.255`, UDP port `5831`. It serves pairing and command-list requests on TCP port `5832` by default. Both ports are within the allowed 5000–9000 range. `NIXDECK_PORT`, if set, must also be within that range. Allow both ports on the local firewall.
