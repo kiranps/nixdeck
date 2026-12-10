@@ -100,7 +100,7 @@ class AndroidDeviceRepository(
         }
     override suspend fun run(device: Device, token: String, command: String) =
         withContext(Dispatchers.IO) {
-            if (device.kind == DeviceKind.SamsungTv) samsung.powerOff(device, token, command)
+            if (device.kind == DeviceKind.SamsungTv) samsung.togglePower(device, token, command)
             else runRemoteCommand(device, token, command)
         }
     override suspend fun revoke(device: Device, token: String) =
@@ -109,7 +109,10 @@ class AndroidDeviceRepository(
             if (device.kind != DeviceKind.SamsungTv) unpairFromMachine(device, token)
         }
     override suspend fun wake(device: Device) =
-        withContext(Dispatchers.IO) { WakeOnLan.send(device.macAddress, bindWakeSocket) }
+        withContext(Dispatchers.IO) {
+            require(device.kind != DeviceKind.SamsungTv) { "Use the paired TV power control." }
+            WakeOnLan.send(device.macAddress, bindWakeSocket)
+        }
 }
 
 private fun pairWithMachine(machine: Device, code: String): String {

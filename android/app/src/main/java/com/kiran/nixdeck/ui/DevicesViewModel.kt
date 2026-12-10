@@ -7,7 +7,7 @@ import com.kiran.nixdeck.data.DeviceKind
 import com.kiran.nixdeck.data.DeviceRepository
 import com.kiran.nixdeck.data.DeviceStatus
 import com.kiran.nixdeck.data.SavedDevices
-import com.kiran.nixdeck.data.TV_POWER_OFF
+import com.kiran.nixdeck.data.TV_POWER_TOGGLE
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -192,13 +192,15 @@ class DevicesViewModel(private val repository: DeviceRepository) : ViewModel() {
     fun runCommand(command: String) {
         val entry = state.value.selectedDevice ?: return
         val token = tokens[entry.device.tokenKey] ?: return
-        if (entry.status != DeviceStatus.Online || entry.refreshing || entry.runningCommand != null || entry.waking || command !in entry.commands) return
+        val allowed = if (entry.device.kind == DeviceKind.SamsungTv) command == TV_POWER_TOGGLE
+            else entry.status == DeviceStatus.Online && command in entry.commands
+        if (!state.value.hasPermission || !allowed || entry.refreshing || entry.runningCommand != null || entry.waking) return
         val key = entry.device.key
         updateDevice(key) { it.copy(runningCommand = command, error = null) }
         viewModelScope.launch {
             try {
                 repository.run(entry.device, token, command)
-                if (entry.device.kind == DeviceKind.SamsungTv && command == TV_POWER_OFF) {
+                if (entry.device.kind == DeviceKind.SamsungTv && command == TV_POWER_TOGGLE) {
                     delay(2_000)
                     refresh(key)?.join()
                 }
@@ -214,26 +216,13 @@ class DevicesViewModel(private val repository: DeviceRepository) : ViewModel() {
 
     fun wakeDevice() {
         val entry = state.value.selectedDevice ?: return
-        if (!state.value.hasPermission || !entry.device.canWake || entry.waking || entry.runningCommand != null) return
+        if (entry.device.kind == DeviceKind.SamsungTv || !state.value.hasPermission || !entry.device.canWake || entry.waking || entry.runningCommand != null) return
         val key = entry.device.key
         updateDevice(key) { it.copy(waking = true, error = null) }
         viewModelScope.launch {
             try {
                 repository.wake(entry.device)
-                if (entry.device.kind == DeviceKind.SamsungTv) {
-                    repeat(6) {
-                        delay(2_000)
-                        if (state.value.devices.none { it.device.key == key }) return@launch
-                        refresh(key)?.join()
-                        if (state.value.devices.find { it.device.key == key }?.status == DeviceStatus.Online) {
-                            mutableState.update { it.copy(message = "TV is online.") }
-                            return@launch
-                        }
-                    }
-                    updateDevice(key) { it.copy(error = "Wake signal sent, but the TV has not responded. Check that network power-on is enabled on the TV and both devices are on the same network.") }
-                } else {
-                    mutableState.update { it.copy(message = "Wake signal sent. Refresh in a moment to check the device.") }
-                }
+                mutableState.update { it.copy(message = "Wake signal sent. Refresh in a moment to check the device.") }
             } catch (error: Exception) {
                 error.rethrowCancellation()
                 updateDevice(key) { it.copy(error = error.message ?: "Could not send wake signal.") }

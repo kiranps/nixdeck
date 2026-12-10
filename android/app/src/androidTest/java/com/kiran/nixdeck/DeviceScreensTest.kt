@@ -144,9 +144,9 @@ class DeviceScreensTest {
         compose.runOnUiThread { androidx.lifecycle.ViewModelStore().apply { put("test", model); clear() } }
     }
 
-    @Test fun tvHasOnePowerIconThatTurnsOffWhenOnline() = tvPowerIcon(DeviceStatus.Online)
+    @Test fun tvHasOnePowerIconThatTogglesWhenOnline() = tvPowerIcon(DeviceStatus.Online)
 
-    @Test fun tvHasOnePowerIconThatWakesWhenOffline() = tvPowerIcon(DeviceStatus.Offline)
+    @Test fun tvHasOnePowerIconThatTogglesWhenOffline() = tvPowerIcon(DeviceStatus.Offline)
 
     private fun tvPowerIcon(status: DeviceStatus) {
         val wake = AtomicInteger()
@@ -155,19 +155,19 @@ class DeviceScreensTest {
             NixdeckTheme {
                 DeviceDetailScreen(
                     DeviceUiState(device.copy(kind = DeviceKind.SamsungTv), paired = true,
-                        status = status, commands = listOf("Turn off")),
+                        status = status, commands = listOf("Power")),
                     hasPermission = true, onRefresh = {}, onPair = {},
                     onRun = { off.incrementAndGet() }, onWake = { wake.incrementAndGet() }, onRemove = {},
                 )
             }
         }
         compose.onNodeWithTag("tv_power").performScrollTo().performClick()
-        compose.onNodeWithContentDescription(if (status == DeviceStatus.Online) "Turn off TV" else "Turn on TV").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Toggle TV power").assertIsDisplayed()
         compose.onNodeWithText("Pair again").assertDoesNotExist()
         compose.onNodeWithText("Turn on").assertDoesNotExist()
         compose.onNodeWithText("Turn off").assertDoesNotExist()
-        assertEquals(if (status == DeviceStatus.Online) 1 else 0, off.get())
-        assertEquals(if (status == DeviceStatus.Offline) 1 else 0, wake.get())
+        assertEquals(1, off.get())
+        assertEquals(0, wake.get())
     }
 
     private fun screenshot(name: String) {

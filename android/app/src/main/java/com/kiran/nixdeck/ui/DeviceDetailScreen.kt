@@ -33,7 +33,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.kiran.nixdeck.data.DeviceKind
 import com.kiran.nixdeck.data.DeviceStatus
-import com.kiran.nixdeck.data.TV_POWER_OFF
+import com.kiran.nixdeck.data.TV_POWER_TOGGLE
 import com.kiran.nixdeck.ui.components.DeckButton
 import com.kiran.nixdeck.ui.components.DeckIcons
 import com.kiran.nixdeck.ui.components.DeckPanel
@@ -104,14 +104,13 @@ fun DeviceDetailScreen(
                         val online = entry.status == DeviceStatus.Online
                         val busy = entry.waking || entry.runningCommand != null
                         FilledIconButton(
-                            onClick = { if (online) onRun(TV_POWER_OFF) else onWake() },
+                            onClick = { onRun(TV_POWER_TOGGLE) },
                             enabled = hasPermission && !entry.refreshing && !busy &&
-                                entry.status != DeviceStatus.Unknown &&
-                                (if (online) entry.paired && TV_POWER_OFF in entry.commands else entry.device.canWake),
+                                entry.paired,
                             modifier = Modifier.align(Alignment.CenterHorizontally).size(64.dp).testTag("tv_power"),
                         ) {
                             if (busy) CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp)
-                            else Icon(DeckIcons.Power, contentDescription = if (online) "Turn off TV" else "Turn on TV", modifier = Modifier.size(32.dp))
+                            else Icon(DeckIcons.Power, contentDescription = "Toggle TV power", modifier = Modifier.size(32.dp))
                         }
                         if (!entry.paired) {
                             DeckButton("Pair device", onPair, secondary = true,
@@ -152,9 +151,6 @@ fun DeviceDetailScreen(
                         }
                     }
                 }
-            }
-            if (television && !entry.device.canWake) {
-                item { InfoPanel("MAC address needed for power-on", "The TV did not report a valid MAC address. Turn it on and scan again to update its network information.") }
             }
             if (!television) {
                 item { SectionLabel("COMMANDS", if (entry.paired) entry.commands.size.toString().padStart(2, '0') else null) }

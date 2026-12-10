@@ -30,7 +30,7 @@ import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 
-internal const val TV_POWER_OFF = "Turn off"
+internal const val TV_POWER_TOGGLE = "Power"
 
 /** Samsung Tizen's local v2 API. No Python process or intermediary server is needed. */
 internal class SamsungTvClient(
@@ -63,7 +63,7 @@ internal class SamsungTvClient(
                     json.getJSONObject("device").optString("PowerState").equals("off", true)
                 DeviceCheck(
                     if (standby) DeviceStatus.Offline else DeviceStatus.Online,
-                    if (token != null && !standby) listOf(TV_POWER_OFF) else emptyList(),
+                    if (token != null) listOf(TV_POWER_TOGGLE) else emptyList(),
                 )
             }
         } catch (_: IOException) {
@@ -77,11 +77,11 @@ internal class SamsungTvClient(
         return connect(device, null)
     }
 
-    suspend fun powerOff(device: Device, token: String, command: String) {
-        require(command == TV_POWER_OFF) { "Unsupported Samsung TV command." }
-        // Recheck identity and standby before sending the same power key as the Python controller.
+    suspend fun togglePower(device: Device, token: String, command: String) {
+        require(command == TV_POWER_TOGGLE) { "Unsupported Samsung TV command." }
+        // A standby TV may still accept the remote channel. Check identity without blocking standby.
         val status = withContext(Dispatchers.IO) { check(device, token) }
-        if (status.status != DeviceStatus.Online) throw IOException(status.error ?: "TV is in standby or unreachable.")
+        status.error?.let { throw IOException(it) }
         connect(device, token, SamsungTvProtocol.powerKey())
     }
 

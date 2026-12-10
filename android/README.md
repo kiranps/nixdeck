@@ -32,30 +32,25 @@ Linux service is required for the TV. This ports the behavior of the
 2. Open the TV, tap **Pair device**, and choose **Allow** on the TV when Nixdeck
    requests access. No six-digit code is needed. The TV-issued token is saved in
    the app's private preferences and reused on later connections to port 8002.
-3. The TV detail screen has one power icon. When the TV is online, it sends
-   Samsung's `KEY_POWER` to turn it off, matching the Python implementation.
-   This is a toggle key, so the app checks reachability and any reported standby
-   state first. Samsung does not acknowledge key execution, and some models may
-   report network reachability while the screen is off. The app reports that the
-   signal was sent rather than claiming the screen is off.
-4. When the TV is offline, the power icon sends Wake-on-LAN magic packets to
-   limited and LAN-interface broadcast addresses on UDP ports 9 and 7, repeated
-   three times. Wake sockets are explicitly bound to the phone’s Wi-Fi or Ethernet
-   network so cellular/VPN routing does not choose the broadcast path. The app then
-   checks for startup. Enable network/remote power-on in the
-   TV settings. The app fetches the IP and reported MAC address automatically
-   during discovery; there are no manual address fields. If the TV does not
-   report a valid MAC, it stays listed and can still be paired and turned off,
-   but Wake-on-LAN is unavailable. Power-on depends on the TV's standby network
-   support and the reported MAC matching its active network interface.
+3. The centered power icon always sends Samsung's `KEY_POWER` toggle over the
+   paired WebSocket channel, including when the TV reports standby. It connects
+   to `wss://<TV address>:8002/api/v2/channels/samsung.remote.control` with the
+   Base64 client name and saved token as query parameters, waits for channel
+   authorization, and sends the `ms.remote.control` message with `Cmd=Click`,
+   `DataOfCmd=KEY_POWER`, `Option=false` (a string), and
+   `TypeOfRemote=SendRemoteKey`. Samsung power control does not use Wake-on-LAN.
+   The app refreshes the reported state after sending the key. Samsung does not
+   acknowledge actual screen power changes, so the app reports the signal sent.
+   The TV must keep its WebSocket service available in standby for this to turn
+   it on; connection failures are shown without falling back to another protocol.
 
 TV names decode escaped quotes and omit a leading screen-size label such as
 `55&quot;`. This also cleans previously saved TV names.
 
 The TV's own device ID identifies it across IP/network changes; its pairing token
 is keyed by that identity, separately from computer tokens. A scan while the TV
-is on updates its saved address. When the TV is off after an address change, wake
-uses its saved MAC and does not require the current IP.
+is reachable updates its saved address. WebSocket power control requires the
+TV’s current IP and a saved pairing token; it does not require a MAC address.
 
 Removing a TV forgets its local token. To revoke the TV-side grant, remove Nixdeck
 from the TV's Device Connection Manager. Samsung's self-signed remote certificate
@@ -76,15 +71,3 @@ The app uses a fixed dark neo-brutalist theme: charcoal surfaces, violet accents
 - `ui/` contains the app shell, device list, details, pairing dialog, and Android Studio previews. `ui/components/` and `ui/theme/` contain shared controls and design tokens.
 
 Run `./gradlew testDebugUnitTest lintDebug assembleDebug` for unit tests, static checks, and the debug build. With an Android device connected, run `./gradlew connectedDebugAndroidTest` to check navigation, pull-to-refresh, and offline removal. The UI tests use an in-memory repository and do not run commands on real computers.
-
-An opt-in hardware diagnostic can wake the first saved Samsung TV from a connected
-phone. Build/install the app and test APK, then run:
-
-```sh
-adb shell am instrument -w -e class com.kiran.nixdeck.SamsungTvWakeTest -e wakeTv true com.kiran.nixdeck.test/androidx.test.runner.AndroidJUnitRunner
-```
-
-This test sends real Wake-on-LAN packets and checks that the TV leaves standby.
-It is skipped unless `wakeTv=true` is explicitly supplied. See Android’s
-[`Network.bindSocket` documentation](https://developer.android.com/reference/android/net/Network#bindSocket(java.net.DatagramSocket))
-for the per-socket network selection used by the wake sender.

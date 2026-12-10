@@ -362,56 +362,44 @@ class DevicesViewModelTest {
         assertEquals("new-token", repository.saved.tokens[tv.tokenKey])
     }
 
-    @Test fun tvPowerOffRefreshesStatusSoNextActionCanWake() = runTest {
+    @Test fun tvPowerToggleRefreshesStatus() = runTest {
         val tv = device.copy(kind = DeviceKind.SamsungTv, deviceId = "uuid:tv", port = 8002)
         val repository = FakeRepository(SavedDevices(listOf(tv), mapOf(tv.tokenKey to "token")))
-        repository.result = DeviceCheck(DeviceStatus.Online, listOf("Turn off"))
+        repository.result = DeviceCheck(DeviceStatus.Online, listOf("Power"))
         repository.runAction = { repository.result = DeviceCheck(DeviceStatus.Offline) }
         val model = model(repository)
         model.setPermission(true)
         advanceUntilIdle()
         model.openDevice(tv.key)
         advanceUntilIdle()
-        model.runCommand("Turn off")
+        model.runCommand("Power")
         advanceUntilIdle()
         assertEquals(1, repository.runs)
         assertEquals(DeviceStatus.Offline, model.state.value.selectedDevice!!.status)
         assertNull(model.state.value.selectedDevice!!.runningCommand)
     }
 
-    @Test fun tvWakeUsesWakeOnLanAndChecksForStartup() = runTest {
-        val tv = device.copy(kind = DeviceKind.SamsungTv, deviceId = "uuid:tv", port = 8002)
+    @Test fun standbyTvTogglesOverPairedConnectionWithoutWakeOnLan() = runTest {
+        val tv = device.copy(kind = DeviceKind.SamsungTv, deviceId = "uuid:tv", port = 8002,
+            macAddress = "unknown")
         val repository = FakeRepository(SavedDevices(listOf(tv), mapOf(tv.tokenKey to "token")))
         repository.result = DeviceCheck(DeviceStatus.Offline)
-        repository.wakeAction = { repository.result = DeviceCheck(DeviceStatus.Online, listOf("Turn off")) }
+        repository.runAction = { repository.result = DeviceCheck(DeviceStatus.Online, listOf("Power")) }
         val model = model(repository)
         model.setPermission(true)
         advanceUntilIdle()
         model.openDevice(tv.key)
         advanceUntilIdle()
-        model.wakeDevice()
-        model.wakeDevice()
+        model.runCommand("Power")
+        model.runCommand("Power")
         advanceUntilIdle()
-        assertEquals(1, repository.wakes)
+        assertEquals(1, repository.runs)
+        assertEquals(0, repository.wakes)
         assertEquals(DeviceStatus.Online, model.state.value.selectedDevice!!.status)
-        assertFalse(model.state.value.selectedDevice!!.waking)
-    }
-
-    @Test fun tvWakeTimeoutExplainsNetworkWakeRequirement() = runTest {
-        val tv = device.copy(kind = DeviceKind.SamsungTv, deviceId = "uuid:tv", port = 8002)
-        val repository = FakeRepository(SavedDevices(listOf(tv)))
-        repository.result = DeviceCheck(DeviceStatus.Offline)
-        val model = model(repository)
-        model.setPermission(true)
-        advanceUntilIdle()
-        model.openDevice(tv.key)
-        advanceUntilIdle()
+        assertNull(model.state.value.selectedDevice!!.runningCommand)
         model.wakeDevice()
         advanceUntilIdle()
-        assertEquals(1, repository.wakes)
-        assertEquals(DeviceStatus.Offline, model.state.value.selectedDevice!!.status)
-        assertTrue(model.state.value.selectedDevice!!.error!!.contains("network power-on"))
-        assertFalse(model.state.value.selectedDevice!!.waking)
+        assertEquals(0, repository.wakes)
     }
 
     private class FakeRepository(initial: SavedDevices) : DeviceRepository {

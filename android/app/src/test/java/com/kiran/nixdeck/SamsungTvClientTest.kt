@@ -120,7 +120,7 @@ class SamsungTvClientTest {
 
     @Test fun powerUsesSavedTokenAndSendsPythonCompatibleRemoteKey() = runBlocking {
         remoteReply(token = null) // The TV need not reissue a token on subsequent connections.
-        client.powerOff(tv, "existing-token", TV_POWER_OFF)
+        client.togglePower(tv, "existing-token", TV_POWER_TOGGLE)
         assertEquals("existing-token", server.takeRequest(2, TimeUnit.SECONDS)!!.requestUrl!!.queryParameter("token"))
         val command = JSONObject(messages.poll(2, TimeUnit.SECONDS)!!)
         assertEquals("ms.remote.control", command.getString("method"))
@@ -128,22 +128,31 @@ class SamsungTvClientTest {
         assertEquals("Click", command.getJSONObject("params").getString("Cmd"))
     }
 
-    @Test fun standbyOrDifferentIdentityCannotReceivePowerKey() = runBlocking {
+    @Test fun standbyTvReceivesWebSocketPowerToggle() = runBlocking {
         info.getJSONObject("device").put("PowerState", "standby")
         assertEquals(DeviceStatus.Offline, client.check(tv, "token").status)
-        assertTrue(client.check(tv, "token").commands.isEmpty())
-        try { client.powerOff(tv, "token", TV_POWER_OFF); fail("Expected standby failure") }
-        catch (_: IOException) { }
-        info.getJSONObject("device").put("PowerState", "on").put("id", "uuid:another-tv")
-        assertEquals(DeviceStatus.Offline, client.check(tv, "token").status)
-        try { client.pair(tv); fail("Expected identity mismatch") }
+        remoteReply(token = null)
+        client.togglePower(tv, "token", TV_POWER_TOGGLE)
+        assertEquals("token", server.takeRequest(2, TimeUnit.SECONDS)!!.requestUrl!!.queryParameter("token"))
+        val command = JSONObject(messages.poll(2, TimeUnit.SECONDS)!!)
+        val params = command.getJSONObject("params")
+        assertEquals("ms.remote.control", command.getString("method"))
+        assertEquals("KEY_POWER", params.getString("DataOfCmd"))
+        assertEquals("Click", params.getString("Cmd"))
+        assertEquals("false", params.getString("Option"))
+        assertEquals("SendRemoteKey", params.getString("TypeOfRemote"))
+    }
+
+    @Test fun differentIdentityCannotReceivePowerToggle() = runBlocking {
+        info.getJSONObject("device").put("id", "uuid:another-tv")
+        try { client.togglePower(tv, "token", TV_POWER_TOGGLE); fail("Expected identity mismatch") }
         catch (error: IOException) { assertTrue(error.message!!.contains("different TV")) }
         assertEquals(0, server.requestCount)
     }
 
     @Test fun refreshExposesPowerCommandOnlyWithToken() {
         assertTrue(client.check(tv, null).commands.isEmpty())
-        assertEquals(listOf(TV_POWER_OFF), client.check(tv, "token").commands)
+        assertEquals(listOf(TV_POWER_TOGGLE), client.check(tv, "token").commands)
     }
 
     private fun fixture() = JSONObject("""{"device":{"type":"Samsung SmartTV","id":"uuid:TV-123","name":"Living room","wifiMac":"aa:bb:cc:dd:ee:ff","PowerState":"on"}}""")
