@@ -100,7 +100,7 @@ class AndroidDeviceRepository(
         }
     override suspend fun run(device: Device, token: String, command: String) =
         withContext(Dispatchers.IO) {
-            if (device.kind == DeviceKind.SamsungTv) samsung.togglePower(device, token, command)
+            if (device.kind == DeviceKind.SamsungTv) samsung.sendKey(device, token, command)
             else runRemoteCommand(device, token, command)
         }
     override suspend fun revoke(device: Device, token: String) =

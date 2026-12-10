@@ -48,8 +48,15 @@ Linux service is required for the TV. This ports the behavior of the
    The TV must keep its WebSocket service available in standby for this to turn
    it on; connection failures are shown without falling back to another protocol.
 
-TV names decode escaped quotes and omit a leading screen-size label such as
-`55&quot;`. This also cleans previously saved TV names.
+4. Below power, the navigation pad sends `KEY_UP`, `KEY_DOWN`, `KEY_LEFT`,
+   `KEY_RIGHT`, `KEY_ENTER` (OK), and `KEY_RETURN`. Volume buttons send
+   `KEY_VOLUP`, `KEY_VOLDOWN`, and `KEY_MUTE`. These controls use the same paired
+   WebSocket connection protocol and are enabled when the TV is Online. They
+   remain disabled until pairing is complete and while another command runs.
+
+TV names decode escaped quotes while preserving the screen size:
+`55&quot; Crystal UHD` displays as `55" Crystal UHD`. A scan updates previously
+saved names from the TV’s metadata.
 
 The TV's own device ID identifies it across IP/network changes; its pairing token
 is keyed by that identity, separately from computer tokens. A scan while the TV

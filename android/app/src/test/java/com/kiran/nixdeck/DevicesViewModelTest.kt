@@ -494,6 +494,27 @@ class DevicesViewModelTest {
         assertEquals(1, repository.discoveryCalls)
     }
 
+    @Test fun onlinePairedTvAcceptsRemoteKeysButStandbyDoesNot() = runTest {
+        val tv = device.copy(kind = DeviceKind.SamsungTv, deviceId = "uuid:tv", port = 8002)
+        val repository = FakeRepository(SavedDevices(listOf(tv), mapOf(tv.tokenKey to "token")))
+        repository.result = DeviceCheck(DeviceStatus.Online)
+        val model = model(repository)
+        model.setPermission(true)
+        advanceUntilIdle()
+        model.openDevice(tv.key)
+        advanceUntilIdle()
+        val keys = listOf("KEY_UP", "KEY_DOWN", "KEY_LEFT", "KEY_RIGHT", "KEY_ENTER", "KEY_RETURN", "KEY_VOLUP", "KEY_VOLDOWN", "KEY_MUTE")
+        keys.forEach { model.runCommand(it); advanceUntilIdle() }
+        assertEquals(keys, repository.executedCommands)
+        repository.result = DeviceCheck(DeviceStatus.Standby)
+        model.refreshSelected()
+        advanceUntilIdle()
+        model.runCommand("KEY_UP")
+        model.runCommand("KEY_UNSUPPORTED")
+        advanceUntilIdle()
+        assertEquals(keys, repository.executedCommands)
+    }
+
     private class FakeRepository(initial: SavedDevices) : DeviceRepository {
         var saved = initial
         var pairingCode: String? = null
@@ -502,6 +523,7 @@ class DevicesViewModelTest {
         var runAction: suspend () -> Unit = {}
         var discoveryCalls = 0
         var revocations = 0
+        val executedCommands = mutableListOf<String>()
         var runs = 0
         var wakes = 0
         var wakeAction: suspend () -> Unit = {}
@@ -514,7 +536,7 @@ class DevicesViewModelTest {
             checkTokens.add(token); checkAddresses.add(device.address); return result
         }
         override suspend fun pair(device: Device, code: String): String { pairingCode = code; return "new-token" }
-        override suspend fun run(device: Device, token: String, command: String) { runs++; runAction() }
+        override suspend fun run(device: Device, token: String, command: String) { runs++; executedCommands.add(command); runAction() }
         override suspend fun revoke(device: Device, token: String) { revocations++ }
         override suspend fun wake(device: Device) { wakes++; wakeAction() }
     }

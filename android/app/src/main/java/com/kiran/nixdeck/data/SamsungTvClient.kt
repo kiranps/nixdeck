@@ -31,6 +31,10 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 
 internal const val TV_POWER_TOGGLE = "Power"
+internal val TV_REMOTE_KEYS = setOf(
+    "KEY_UP", "KEY_DOWN", "KEY_LEFT", "KEY_RIGHT", "KEY_ENTER", "KEY_RETURN",
+    "KEY_VOLUP", "KEY_VOLDOWN", "KEY_MUTE",
+)
 
 /** Samsung Tizen's local v2 API. No Python process or intermediary server is needed. */
 internal class SamsungTvClient(
@@ -70,7 +74,7 @@ internal class SamsungTvClient(
                         DevicePowerState.Standby -> DeviceStatus.Standby
                         DevicePowerState.Unknown -> DeviceStatus.Unknown
                     },
-                    commands = if (token != null) listOf(TV_POWER_TOGGLE) else emptyList(),
+                    commands = if (token != null) listOf(TV_POWER_TOGGLE) + TV_REMOTE_KEYS else emptyList(),
                     powerState = powerState,
                 )
             }
@@ -85,12 +89,15 @@ internal class SamsungTvClient(
         return connect(device, null)
     }
 
-    suspend fun togglePower(device: Device, token: String, command: String) {
-        require(command == TV_POWER_TOGGLE) { "Unsupported Samsung TV command." }
+    suspend fun sendKey(device: Device, token: String, command: String) {
+        require(command == TV_POWER_TOGGLE || command in TV_REMOTE_KEYS) { "Unsupported Samsung TV command." }
         // A standby TV may still accept the remote channel. Check identity without blocking standby.
         val status = withContext(Dispatchers.IO) { check(device, token) }
         status.error?.let { throw IOException(it) }
-        connect(device, token, SamsungTvProtocol.powerKey())
+        if (command != TV_POWER_TOGGLE && status.status != DeviceStatus.Online) {
+            throw IOException("Turn on the TV before using its remote controls.")
+        }
+        connect(device, token, SamsungTvProtocol.remoteKey(command))
     }
 
     private suspend fun connect(device: Device, token: String?, command: String? = null): String {
@@ -188,7 +195,7 @@ internal object SamsungTvProtocol {
                 .replace("&#34;", "\"").replace("&#x22;", "\"", ignoreCase = true)
                 .replace("&apos;", "'", ignoreCase = true).replace("&amp;", "&", ignoreCase = true)
         }
-        return decoded.trim().replace(Regex("^\\d{2,3}(?:\\.\\d+)?\\s*[\"″]\\s*"), "").ifBlank { "Samsung TV" }
+        return decoded.trim().ifBlank { "Samsung TV" }
     }
 
     fun isDiscoveryResponse(response: String): Boolean =
@@ -208,8 +215,12 @@ internal object SamsungTvProtocol {
             deviceId = id.lowercase(), kind = DeviceKind.SamsungTv)
     }
 
-    fun powerKey(): String = JSONObject().put("method", "ms.remote.control").put("params", JSONObject()
-        .put("Cmd", "Click").put("DataOfCmd", "KEY_POWER").put("Option", "false").put("TypeOfRemote", "SendRemoteKey")).toString()
+    fun remoteKey(command: String): String {
+        require(command == TV_POWER_TOGGLE || command in TV_REMOTE_KEYS) { "Unsupported Samsung TV command." }
+        val key = if (command == TV_POWER_TOGGLE) "KEY_POWER" else command
+        return JSONObject().put("method", "ms.remote.control").put("params", JSONObject()
+            .put("Cmd", "Click").put("DataOfCmd", key).put("Option", "false").put("TypeOfRemote", "SendRemoteKey")).toString()
+    }
 }
 
 @SuppressLint("CustomX509TrustManager") // Samsung’s local API requires accepting its self-signed certificate.

@@ -9,6 +9,7 @@ import com.kiran.nixdeck.data.DeviceRepository
 import com.kiran.nixdeck.data.DeviceStatus
 import com.kiran.nixdeck.data.SavedDevices
 import com.kiran.nixdeck.data.TV_POWER_TOGGLE
+import com.kiran.nixdeck.data.TV_REMOTE_KEYS
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -214,8 +215,9 @@ class DevicesViewModel(private val repository: DeviceRepository) : ViewModel() {
     fun runCommand(command: String) {
         val entry = state.value.selectedDevice ?: return
         val token = tokens[entry.device.tokenKey] ?: return
-        val allowed = if (entry.device.kind == DeviceKind.SamsungTv) command == TV_POWER_TOGGLE
-            else entry.status == DeviceStatus.Online && command in entry.commands
+        val allowed = if (entry.device.kind == DeviceKind.SamsungTv) {
+            command == TV_POWER_TOGGLE || (entry.status == DeviceStatus.Online && command in TV_REMOTE_KEYS)
+        } else entry.status == DeviceStatus.Online && command in entry.commands
         if (!state.value.hasPermission || !allowed || entry.refreshing || entry.runningCommand != null || entry.waking) return
         val key = entry.device.key
         updateDevice(key) { it.copy(runningCommand = command, error = null) }
@@ -226,7 +228,9 @@ class DevicesViewModel(private val repository: DeviceRepository) : ViewModel() {
                     delay(2_000)
                     refresh(key)?.join()
                 }
-                mutableState.update { it.copy(message = if (entry.device.kind == DeviceKind.SamsungTv) "$command signal sent." else "$command completed.") }
+                if (entry.device.kind != DeviceKind.SamsungTv || command == TV_POWER_TOGGLE) {
+                    mutableState.update { it.copy(message = if (entry.device.kind == DeviceKind.SamsungTv) "$command signal sent." else "$command completed.") }
+                }
             } catch (error: Exception) {
                 error.rethrowCancellation()
                 updateDevice(key) { it.copy(error = error.message ?: "Could not run command.") }

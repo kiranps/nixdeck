@@ -109,7 +109,7 @@ fun DeviceDetailScreen(
                                 entry.paired,
                             modifier = Modifier.align(Alignment.CenterHorizontally).size(64.dp).testTag("tv_power"),
                         ) {
-                            if (busy) CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp)
+                            if (entry.waking || entry.runningCommand == TV_POWER_TOGGLE) CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp)
                             else Icon(DeckIcons.Power, contentDescription = "Toggle TV power", modifier = Modifier.size(32.dp))
                         }
                         if (!entry.paired) {
@@ -118,6 +118,10 @@ fun DeviceDetailScreen(
                         }
                     }
                 }
+            }
+            if (television) {
+                item { SamsungTvNavigation(entry, hasPermission, onRun) }
+                item { SamsungTvVolume(entry, hasPermission, onRun) }
             }
             item {
                 DeckPanel {

@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onAllNodesWithText
@@ -171,6 +172,26 @@ class DeviceScreensTest {
         compose.onNodeWithText("Turn off").assertDoesNotExist()
         assertEquals(1, off.get())
         assertEquals(0, wake.get())
+    }
+
+    @Test fun samsungNavigationAndVolumeButtonsDispatchTheirKeys() {
+        val sent = mutableListOf<String>()
+        compose.setContent {
+            NixdeckTheme {
+                DeviceDetailScreen(
+                    DeviceUiState(device.copy(kind = DeviceKind.SamsungTv), paired = true, status = DeviceStatus.Online),
+                    hasPermission = true, onRefresh = {}, onPair = {}, onRun = { sent.add(it) }, onWake = {}, onRemove = {},
+                )
+            }
+        }
+        val controls = listOf("Up" to "KEY_UP", "Left" to "KEY_LEFT", "Enter" to "KEY_ENTER",
+            "Right" to "KEY_RIGHT", "Down" to "KEY_DOWN", "Return" to "KEY_RETURN",
+            "Volume down" to "KEY_VOLDOWN", "Mute" to "KEY_MUTE", "Volume up" to "KEY_VOLUP")
+        controls.forEach { (description, _) ->
+            compose.onNodeWithTag("device_details_list").performScrollToNode(hasContentDescription(description))
+            compose.onNodeWithContentDescription(description).performClick()
+        }
+        assertEquals(controls.map { it.second }, sent)
     }
 
     private fun screenshot(name: String) {
