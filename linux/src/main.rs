@@ -1,3 +1,5 @@
+mod battery;
+
 use serde::Deserialize;
 use serde::Serialize;
 use std::{
@@ -36,6 +38,8 @@ struct PairResponse {
 #[derive(Serialize)]
 struct CommandsResponse {
     commands: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    battery: Option<battery::BatteryInfo>,
 }
 
 #[derive(Deserialize)]
@@ -477,6 +481,7 @@ async fn handle_client(
                 };
             let body = serde_json::to_string(&CommandsResponse {
                 commands: commands.into_keys().collect(),
+                battery: battery::read_battery(std::path::Path::new("/sys/class/power_supply")),
             })?;
             respond(&mut stream, 200, "OK", &body).await?;
         }

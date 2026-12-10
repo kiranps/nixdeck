@@ -160,3 +160,21 @@ Tapping a command name in the app sends that name to Linux. The service looks up
 Use **Unpair** in Android to revoke that phone's token on Linux and remove the saved token from the phone. Paired phones can run every command in this file with the Linux service user's permissions. Pairing and command traffic currently uses plain HTTP on the local network, so use the service only on a trusted Wi-Fi network and include only commands you are willing to run from the phone.
 
 The Android app expects protocol `nixdeck-discovery-v1` and the same JSON fields: `protocol`, `name`, `hostname`, and `port`.
+
+## Laptop battery reporting
+
+The authenticated `/commands` response includes optional `battery` metadata with
+`percentage` (0–100) and `status` (`charging`, `discharging`, `full`,
+`not_charging`, or `unknown`). The service reads system batteries from
+`/sys/class/power_supply` on each request, excluding device-scoped peripherals.
+No extra permissions or external commands are required. Missing or unreadable
+batteries omit the field, preserving desktop and older-client compatibility.
+
+For multiple batteries, remaining energy is combined when all expose energy
+measurements; otherwise percentages are averaged. Charge and energy units are
+never mixed. The reader follows the kernel’s
+[power-supply attributes](https://docs.kernel.org/power/power_supply_class.html).
+
+Android displays battery percentage and charging state on the list and detail
+screens after pairing. Both the Linux service and Android app must be updated;
+updating only Android cannot add battery data to an older service.
