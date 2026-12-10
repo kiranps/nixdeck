@@ -185,6 +185,9 @@ private fun DeviceCard(entry: DeviceUiState, onClick: () -> Unit) {
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(entry.device.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(entry.device.address, fontFamily = FontFamily.Monospace, color = DeckMuted, style = MaterialTheme.typography.bodyMedium)
+            if (entry.device.kind == DeviceKind.Computer && entry.status == DeviceStatus.Online) {
+                entry.battery?.let { BatteryIndicator(it) }
+            }
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(

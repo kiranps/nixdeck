@@ -131,11 +131,7 @@ private fun refreshMachine(machine: Device, token: String?): DeviceCheck {
             DeviceCheck(status = DeviceStatus.Online)
         } else {
             try {
-                val array = JSONObject(readResponse(connection)).getJSONArray("commands")
-                DeviceCheck(
-                    status = DeviceStatus.Online,
-                    commands = List(array.length()) { array.getString(it) },
-                )
+                parseComputerCheck(JSONObject(readResponse(connection)))
             } catch (error: Exception) {
                 DeviceCheck(status = DeviceStatus.Online, error = error.message ?: "Could not load commands.")
             }

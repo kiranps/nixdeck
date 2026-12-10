@@ -82,3 +82,12 @@ The app uses a fixed dark neo-brutalist theme: charcoal surfaces, violet accents
 - `ui/` contains the app shell, device list, details, pairing dialog, and Android Studio previews. `ui/components/` and `ui/theme/` contain shared controls and design tokens.
 
 Run `./gradlew testDebugUnitTest lintDebug assembleDebug` for unit tests, static checks, and the debug build. With an Android device connected, run `./gradlew connectedDebugAndroidTest` to check navigation, pull-to-refresh, and offline removal. The UI tests use an in-memory repository and do not run commands on real computers.
+
+## Laptop battery
+
+Paired Linux laptops with the updated service show battery percentage and
+charging state in their device card and detail page. Readings update whenever
+the device status refreshes, including on returning to the list or foregrounding
+the app. Battery information is hidden when the device is offline. Desktops,
+services without battery support, and Samsung TVs do not show a battery row.
+Update the Linux service as well as the Android app to enable these readings.

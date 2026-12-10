@@ -2,6 +2,8 @@ package com.kiran.nixdeck
 
 import androidx.lifecycle.ViewModelStore
 import com.kiran.nixdeck.data.Device
+import com.kiran.nixdeck.data.BatteryInfo
+import com.kiran.nixdeck.data.BatteryStatus
 import com.kiran.nixdeck.data.DevicePowerState
 import com.kiran.nixdeck.data.DeviceKind
 import com.kiran.nixdeck.data.DeviceCheck
@@ -513,6 +515,25 @@ class DevicesViewModelTest {
         model.runCommand("KEY_UNSUPPORTED")
         advanceUntilIdle()
         assertEquals(keys, repository.executedCommands)
+    }
+
+    @Test fun laptopBatteryUpdatesOnRefreshAndClearsWhenOffline() = runTest {
+        val repository = FakeRepository(SavedDevices(listOf(device), mapOf(device.tokenKey to "token")))
+        repository.result = DeviceCheck(DeviceStatus.Online, battery = BatteryInfo(73, BatteryStatus.Charging))
+        val model = model(repository)
+        model.setPermission(true)
+        advanceUntilIdle()
+        model.openDevice(device.key)
+        advanceUntilIdle()
+        assertEquals(BatteryInfo(73, BatteryStatus.Charging), model.state.value.selectedDevice!!.battery)
+        repository.result = DeviceCheck(DeviceStatus.Online, battery = BatteryInfo(52, BatteryStatus.Discharging))
+        model.refreshSelected()
+        advanceUntilIdle()
+        assertEquals(BatteryInfo(52, BatteryStatus.Discharging), model.state.value.selectedDevice!!.battery)
+        repository.result = DeviceCheck(DeviceStatus.Offline)
+        model.refreshSelected()
+        advanceUntilIdle()
+        assertNull(model.state.value.selectedDevice!!.battery)
     }
 
     private class FakeRepository(initial: SavedDevices) : DeviceRepository {

@@ -123,6 +123,14 @@ fun DeviceDetailScreen(
                 item { SamsungTvNavigation(entry, hasPermission, onRun) }
                 item { SamsungTvVolume(entry, hasPermission, onRun) }
             }
+            if (!television && entry.status == DeviceStatus.Online && entry.battery != null) {
+                item {
+                    DeckPanel {
+                        SectionLabel("BATTERY")
+                        BatteryIndicator(entry.battery)
+                    }
+                }
+            }
             item {
                 DeckPanel {
                     SectionLabel("CONNECTION")

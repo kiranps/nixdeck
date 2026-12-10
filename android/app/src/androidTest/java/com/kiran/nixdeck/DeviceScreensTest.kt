@@ -32,6 +32,8 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kiran.nixdeck.data.Device
+import com.kiran.nixdeck.data.BatteryInfo
+import com.kiran.nixdeck.data.BatteryStatus
 import com.kiran.nixdeck.data.DeviceKind
 import com.kiran.nixdeck.data.DeviceCheck
 import com.kiran.nixdeck.data.DeviceRepository
@@ -194,6 +196,23 @@ class DeviceScreensTest {
         assertEquals(controls.map { it.second }, sent)
     }
 
+    @Test fun laptopBatteryAppearsInListAndDetails() {
+        lateinit var model: DevicesViewModel
+        compose.runOnUiThread {
+            model = DevicesViewModel(PreviewRepository(device, BatteryInfo(73, BatteryStatus.Charging)))
+            model.setPermission(true)
+        }
+        compose.setContent { NixdeckTheme { NixdeckApp(model) } }
+        compose.waitForIdle()
+        compose.onNodeWithTag("devices_list").performScrollToNode(hasText("Battery 73% · Charging"))
+        compose.onNodeWithText("Battery 73% · Charging").assertIsDisplayed()
+        compose.onNodeWithText("studio-linux").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("device_details_list").performScrollToNode(hasText("Battery 73% · Charging"))
+        compose.onNodeWithText("Battery 73% · Charging").assertIsDisplayed()
+        compose.runOnUiThread { androidx.lifecycle.ViewModelStore().apply { put("test", model); clear() } }
+    }
+
     private fun screenshot(name: String) {
         val file = File(InstrumentationRegistry.getInstrumentation().targetContext.filesDir, name)
         compose.onRoot().captureToImage().asAndroidBitmap().let { bitmap ->
@@ -201,7 +220,7 @@ class DeviceScreensTest {
         }
     }
 
-    private class PreviewRepository(private val device: Device) : DeviceRepository {
+    private class PreviewRepository(private val device: Device, private val battery: BatteryInfo? = null) : DeviceRepository {
         override suspend fun load() = SavedDevices(
             listOf(device, device.copy(name = "living-room", hostname = "living-room", address = "192.168.1.63", macAddress = "11:22:33:44:55:66")),
             mapOf(device.address to "token"),
@@ -209,7 +228,7 @@ class DeviceScreensTest {
         override suspend fun save(saved: SavedDevices) = Unit
         override suspend fun discover() = emptyList<Device>()
         override suspend fun check(device: Device, token: String?) = if (device.key == this.device.key)
-            DeviceCheck(DeviceStatus.Online, listOf("Lock screen", "Suspend")) else DeviceCheck(DeviceStatus.Offline)
+            DeviceCheck(DeviceStatus.Online, listOf("Lock screen", "Suspend"), battery = battery) else DeviceCheck(DeviceStatus.Offline)
         override suspend fun pair(device: Device, code: String) = "token"
         override suspend fun run(device: Device, token: String, command: String) = Unit
         override suspend fun revoke(device: Device, token: String) = Unit

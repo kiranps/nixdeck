@@ -3,6 +3,7 @@ package com.kiran.nixdeck.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kiran.nixdeck.data.Device
+import com.kiran.nixdeck.data.BatteryInfo
 import com.kiran.nixdeck.data.DevicePowerState
 import com.kiran.nixdeck.data.DeviceKind
 import com.kiran.nixdeck.data.DeviceRepository
@@ -31,6 +32,7 @@ data class DeviceUiState(
     val checkedAt: Long? = null,
     val error: String? = null,
     val powerState: DevicePowerState = DevicePowerState.Unknown,
+    val battery: BatteryInfo? = null,
 )
 
 data class PairingState(
@@ -156,7 +158,7 @@ class DevicesViewModel(private val repository: DeviceRepository) : ViewModel() {
                 updateDevice(key) { current ->
                     if (current.device.address != entry.device.address || refreshVersions[key] != version) current
                     else current.copy(
-                        status = result.status, commands = result.commands, powerState = result.powerState,
+                        status = result.status, commands = result.commands, powerState = result.powerState, battery = result.battery,
                         error = result.error, checkedAt = System.currentTimeMillis(),
                     )
                 }

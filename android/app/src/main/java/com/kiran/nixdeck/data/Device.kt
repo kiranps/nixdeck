@@ -43,11 +43,18 @@ enum class DeviceStatus { Unknown, Online, Standby, Offline }
 
 enum class DevicePowerState { Unknown, On, Standby }
 
+enum class BatteryStatus { Unknown, Charging, Discharging, Full, NotCharging }
+
+data class BatteryInfo(val percentage: Int, val status: BatteryStatus = BatteryStatus.Unknown) {
+    init { require(percentage in 0..100) }
+}
+
 data class DeviceCheck(
     val status: DeviceStatus,
     val commands: List<String> = emptyList(),
     val error: String? = null,
     val powerState: DevicePowerState = DevicePowerState.Unknown,
+    val battery: BatteryInfo? = null,
 )
 
 data class SavedDevices(
