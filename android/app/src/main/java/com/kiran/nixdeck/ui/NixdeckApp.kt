@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kiran.nixdeck.data.DeviceKind
 import com.kiran.nixdeck.ui.components.DeckButton
 import com.kiran.nixdeck.ui.components.DeckIcons
 import com.kiran.nixdeck.ui.theme.DeckBackground
@@ -107,7 +108,7 @@ fun NixdeckApp(viewModel: DevicesViewModel) {
         snackbarHost = { SnackbarHost(snackbarHost) },
         bottomBar = {
             if (state.selectedKey == null) {
-                Box(Modifier.fillMaxWidth().background(DeckBackground).navigationBarsPadding(), contentAlignment = Alignment.Center) {
+                Column(Modifier.fillMaxWidth().background(DeckBackground).navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
                     DeckButton(
                         text = when {
                             !state.hasPermission -> "Allow local network access"
@@ -152,6 +153,7 @@ fun NixdeckApp(viewModel: DevicesViewModel) {
         val device = state.devices.find { it.device.key == pairing.deviceKey }?.device
         if (device != null) PairingDialog(
             name = device.name,
+            television = device.kind == DeviceKind.SamsungTv,
             state = pairing,
             onCodeChange = viewModel::setPairingCode,
             onConfirm = viewModel::pair,

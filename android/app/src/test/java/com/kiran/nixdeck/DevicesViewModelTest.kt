@@ -2,6 +2,7 @@ package com.kiran.nixdeck
 
 import androidx.lifecycle.ViewModelStore
 import com.kiran.nixdeck.data.Device
+import com.kiran.nixdeck.data.DeviceKind
 import com.kiran.nixdeck.data.DeviceCheck
 import com.kiran.nixdeck.data.DeviceRepository
 import com.kiran.nixdeck.data.DeviceStatus
@@ -295,14 +296,135 @@ class DevicesViewModelTest {
         assertEquals("Lock completed.", model.state.value.message)
     }
 
+    @Test fun televisionPairsWithoutCodeAndKeepsTokenAndWakeMacAfterAddressChange() = runTest {
+        val tv = device.copy(kind = DeviceKind.SamsungTv, deviceId = "uuid:tv", port = 8002,
+            macAddress = "11:22:33:44:55:66")
+        val repository = FakeRepository(SavedDevices(listOf(tv)))
+        val model = model(repository)
+        model.setPermission(true)
+        advanceUntilIdle()
+        model.openDevice(tv.key)
+        advanceUntilIdle()
+        model.showPairing()
+        model.pair()
+        advanceUntilIdle()
+        assertEquals("", repository.pairingCode)
+        assertTrue(model.state.value.selectedDevice!!.paired)
+        assertEquals("new-token", repository.saved.tokens[tv.tokenKey])
+        assertNull(repository.saved.tokens[tv.address])
+
+        repository.discovery = { listOf(tv.copy(address = "10.0.0.50", macAddress = "unknown")) }
+        model.scan()
+        advanceUntilIdle()
+        assertEquals(1, model.state.value.devices.size)
+        assertEquals("10.0.0.50", model.state.value.selectedDevice!!.device.address)
+        assertEquals("11:22:33:44:55:66", model.state.value.selectedDevice!!.device.macAddress)
+        assertEquals("new-token", repository.saved.tokens[tv.tokenKey])
+        assertEquals("new-token", repository.checkTokens.last())
+    }
+
+    @Test fun tvAndComputerAtSameAddressHaveSeparatePairings() = runTest {
+        val tv = device.copy(kind = DeviceKind.SamsungTv, deviceId = "uuid:tv", port = 8002)
+        val repository = FakeRepository(SavedDevices(listOf(device, tv), mapOf(device.address to "computer-token")))
+        val model = model(repository)
+        advanceUntilIdle()
+        assertEquals(2, model.state.value.devices.size)
+        assertFalse(model.state.value.devices.single { it.device.kind == DeviceKind.SamsungTv }.paired)
+        assertTrue(model.state.value.devices.single { it.device.kind == DeviceKind.Computer }.paired)
+        model.openDevice(tv.key)
+        model.removeDevice()
+        advanceUntilIdle()
+        assertEquals("computer-token", repository.saved.tokens[device.address])
+    }
+
+    @Test fun scanListsTvWithoutPairingUntilUserOpensAndPairsIt() = runTest {
+        val tv = device.copy(kind = DeviceKind.SamsungTv, deviceId = "uuid:tv", port = 8002)
+        val repository = FakeRepository(SavedDevices())
+        repository.discovery = { listOf(tv) }
+        val model = model(repository)
+        model.setPermission(true)
+        advanceUntilIdle()
+        assertEquals(tv, model.state.value.devices.single().device)
+        assertEquals(listOf(tv), repository.saved.devices)
+        assertFalse(model.state.value.devices.single().paired)
+        assertNull(model.state.value.selectedKey)
+        assertNull(model.state.value.pairing)
+        assertNull(repository.pairingCode)
+        assertTrue(repository.saved.tokens.isEmpty())
+
+        model.openDevice(tv.key)
+        advanceUntilIdle()
+        model.showPairing()
+        assertEquals(tv.key, model.state.value.pairing!!.deviceKey)
+        model.pair()
+        advanceUntilIdle()
+        assertTrue(model.state.value.selectedDevice!!.paired)
+        assertEquals("new-token", repository.saved.tokens[tv.tokenKey])
+    }
+
+    @Test fun tvPowerOffRefreshesStatusSoNextActionCanWake() = runTest {
+        val tv = device.copy(kind = DeviceKind.SamsungTv, deviceId = "uuid:tv", port = 8002)
+        val repository = FakeRepository(SavedDevices(listOf(tv), mapOf(tv.tokenKey to "token")))
+        repository.result = DeviceCheck(DeviceStatus.Online, listOf("Turn off"))
+        repository.runAction = { repository.result = DeviceCheck(DeviceStatus.Offline) }
+        val model = model(repository)
+        model.setPermission(true)
+        advanceUntilIdle()
+        model.openDevice(tv.key)
+        advanceUntilIdle()
+        model.runCommand("Turn off")
+        advanceUntilIdle()
+        assertEquals(1, repository.runs)
+        assertEquals(DeviceStatus.Offline, model.state.value.selectedDevice!!.status)
+        assertNull(model.state.value.selectedDevice!!.runningCommand)
+    }
+
+    @Test fun tvWakeUsesWakeOnLanAndChecksForStartup() = runTest {
+        val tv = device.copy(kind = DeviceKind.SamsungTv, deviceId = "uuid:tv", port = 8002)
+        val repository = FakeRepository(SavedDevices(listOf(tv), mapOf(tv.tokenKey to "token")))
+        repository.result = DeviceCheck(DeviceStatus.Offline)
+        repository.wakeAction = { repository.result = DeviceCheck(DeviceStatus.Online, listOf("Turn off")) }
+        val model = model(repository)
+        model.setPermission(true)
+        advanceUntilIdle()
+        model.openDevice(tv.key)
+        advanceUntilIdle()
+        model.wakeDevice()
+        model.wakeDevice()
+        advanceUntilIdle()
+        assertEquals(1, repository.wakes)
+        assertEquals(DeviceStatus.Online, model.state.value.selectedDevice!!.status)
+        assertFalse(model.state.value.selectedDevice!!.waking)
+    }
+
+    @Test fun tvWakeTimeoutExplainsNetworkWakeRequirement() = runTest {
+        val tv = device.copy(kind = DeviceKind.SamsungTv, deviceId = "uuid:tv", port = 8002)
+        val repository = FakeRepository(SavedDevices(listOf(tv)))
+        repository.result = DeviceCheck(DeviceStatus.Offline)
+        val model = model(repository)
+        model.setPermission(true)
+        advanceUntilIdle()
+        model.openDevice(tv.key)
+        advanceUntilIdle()
+        model.wakeDevice()
+        advanceUntilIdle()
+        assertEquals(1, repository.wakes)
+        assertEquals(DeviceStatus.Offline, model.state.value.selectedDevice!!.status)
+        assertTrue(model.state.value.selectedDevice!!.error!!.contains("network power-on"))
+        assertFalse(model.state.value.selectedDevice!!.waking)
+    }
+
     private class FakeRepository(initial: SavedDevices) : DeviceRepository {
         var saved = initial
+        var pairingCode: String? = null
         var result = DeviceCheck(DeviceStatus.Online)
         var discovery: suspend () -> List<Device> = { emptyList() }
         var runAction: suspend () -> Unit = {}
         var discoveryCalls = 0
         var revocations = 0
         var runs = 0
+        var wakes = 0
+        var wakeAction: suspend () -> Unit = {}
         val checkTokens = mutableListOf<String?>()
         val checkAddresses = mutableListOf<String>()
         override suspend fun load() = saved
@@ -311,9 +433,9 @@ class DevicesViewModelTest {
         override suspend fun check(device: Device, token: String?): DeviceCheck {
             checkTokens.add(token); checkAddresses.add(device.address); return result
         }
-        override suspend fun pair(device: Device, code: String) = "new-token"
+        override suspend fun pair(device: Device, code: String): String { pairingCode = code; return "new-token" }
         override suspend fun run(device: Device, token: String, command: String) { runs++; runAction() }
         override suspend fun revoke(device: Device, token: String) { revocations++ }
-        override suspend fun wake(device: Device) = Unit
+        override suspend fun wake(device: Device) { wakes++; wakeAction() }
     }
 }

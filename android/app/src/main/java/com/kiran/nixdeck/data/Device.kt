@@ -1,5 +1,7 @@
 package com.kiran.nixdeck.data
 
+enum class DeviceKind { Computer, SamsungTv }
+
 data class Device(
     val name: String,
     val hostname: String,
@@ -7,14 +9,19 @@ data class Device(
     val port: Int = 5832,
     val macAddress: String = "unknown",
     val deviceId: String = "",
+    val kind: DeviceKind = DeviceKind.Computer,
 ) {
     val key: String
-        get() = deviceId.takeIf { it.isNotBlank() }?.let { "id:$it" }
-            ?: macAddress.takeIf { canWake }?.lowercase()
-            ?: hostname.ifBlank { address }
+        get() {
+            val identity = deviceId.takeIf { it.isNotBlank() }?.let { "id:$it" }
+                ?: macAddress.takeIf { canWake }?.lowercase()
+                ?: hostname.ifBlank { address }
+            return if (kind == DeviceKind.SamsungTv) "samsung:$identity" else identity
+        }
 
     /** Stable service IDs take precedence; older saved entries migrate on discovery. */
     fun matches(other: Device): Boolean {
+        if (kind != other.kind) return false
         if (deviceId.isNotBlank() && other.deviceId.isNotBlank()) return deviceId == other.deviceId
         return key == other.key || endpoint == other.endpoint ||
             (canWake && other.canWake && macAddress.equals(other.macAddress, ignoreCase = true)) ||
@@ -22,6 +29,8 @@ data class Device(
                 hostname.isNotBlank() && hostname == other.hostname) ||
             ((!canWake || !other.canWake) && hostname.isNotBlank() && hostname == other.hostname)
     }
+
+    val tokenKey: String get() = if (kind == DeviceKind.SamsungTv) key else address
 
     val canWake: Boolean
         get() = macAddress.matches(Regex("(?i)^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$"))

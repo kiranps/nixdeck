@@ -37,9 +37,10 @@ fun PairingDialog(
     onCodeChange: (String) -> Unit,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    television: Boolean = false,
 ) {
     val focusRequester = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+    LaunchedEffect(television) { if (!television) focusRequester.requestFocus() }
     AlertDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(dismissOnBackPress = !state.submitting, dismissOnClickOutside = !state.submitting),
@@ -49,20 +50,24 @@ fun PairingDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Text("Enter the six-digit code shown in the Nixdeck terminal on your computer.", color = DeckMuted)
-                OutlinedTextField(
-                    value = state.code,
-                    onValueChange = onCodeChange,
-                    enabled = !state.submitting,
-                    modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
-                    label = { Text("Pairing code") },
-                    placeholder = { Text("000000") },
-                    textStyle = MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily.Monospace),
-                    singleLine = true,
-                    isError = state.error != null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { if (state.code.length == 6 && !state.submitting) onConfirm() }),
-                )
+                if (television) {
+                    Text("Keep your TV on. Tap Pair device, then choose Allow on the TV when Nixdeck requests access. This can take up to a minute.", color = DeckMuted)
+                } else {
+                    Text("Enter the six-digit code shown in the Nixdeck terminal on your computer.", color = DeckMuted)
+                    OutlinedTextField(
+                        value = state.code,
+                        onValueChange = onCodeChange,
+                        enabled = !state.submitting,
+                        modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+                        label = { Text("Pairing code") },
+                        placeholder = { Text("000000") },
+                        textStyle = MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily.Monospace),
+                        singleLine = true,
+                        isError = state.error != null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { if (state.code.length == 6 && !state.submitting) onConfirm() }),
+                    )
+                }
                 state.error?.let {
                     Text(it, color = DeckCoral, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                 }
@@ -71,7 +76,7 @@ fun PairingDialog(
         confirmButton = {
             DeckButton(
                 if (state.submitting) "Pairing…" else "Pair device", onConfirm,
-                enabled = state.code.length == 6, loading = state.submitting,
+                enabled = television || state.code.length == 6, loading = state.submitting,
             )
         },
         dismissButton = { TextButton(onClick = onDismiss, enabled = !state.submitting) { Text("Cancel") } },

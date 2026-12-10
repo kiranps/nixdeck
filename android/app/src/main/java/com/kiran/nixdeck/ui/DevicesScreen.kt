@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.kiran.nixdeck.data.DeviceKind
 import com.kiran.nixdeck.data.DeviceStatus
 import com.kiran.nixdeck.ui.components.DeckButton
 import com.kiran.nixdeck.ui.components.DeckIcons
@@ -71,7 +72,7 @@ fun DevicesScreen(
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SectionLabel("YOUR LOCAL CONTROL DECK")
                 Text("Your devices.", style = MaterialTheme.typography.headlineLarge)
-                Text("Find a computer. Make things happen.", color = DeckMuted, style = MaterialTheme.typography.bodyLarge)
+                Text("Computers and TVs, controlled from your phone.", color = DeckMuted, style = MaterialTheme.typography.bodyLarge)
             }
         }
         item {
@@ -88,7 +89,7 @@ fun DevicesScreen(
         }
         if (!state.hasPermission) {
             item {
-                InfoPanel("Let’s find your computers", "Allow local network access to discover and control Nixdeck devices on your Wi-Fi.")
+                InfoPanel("Let’s find your devices", "Allow local network access to discover and control Nixdeck devices on your Wi-Fi.")
             }
         }
         if (state.loading || state.scanning) {
@@ -142,8 +143,8 @@ fun DevicesScreen(
                     )
                     Text(
                         when {
-                            state.scanning -> "Looking for computers running Nixdeck. They’ll appear here when the scan finishes."
-                            state.devices.isEmpty() -> "Connect to the same Wi-Fi as your computer, start Nixdeck on Linux, then scan for devices."
+                            state.scanning -> "Looking for Nixdeck computers and Samsung TVs. They’ll appear here when the scan finishes."
+                            state.devices.isEmpty() -> "Connect to the same network as your computer or Samsung TV, turn it on, then scan for devices."
                             else -> "Choose another filter or scan your network again."
                         },
                         color = DeckMuted, style = MaterialTheme.typography.bodyLarge,
@@ -174,7 +175,7 @@ private fun DeviceCard(entry: DeviceUiState, onClick: () -> Unit) {
     DeckPanel(onClick = onClick) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Icon(
-                DeckIcons.Computer, contentDescription = null,
+                if (entry.device.kind == DeviceKind.SamsungTv) DeckIcons.Television else DeckIcons.Computer, contentDescription = null,
                 tint = if (entry.status == DeviceStatus.Online) DeckViolet else DeckMuted,
                 modifier = Modifier.size(28.dp),
             )

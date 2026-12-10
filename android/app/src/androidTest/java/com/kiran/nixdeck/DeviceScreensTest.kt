@@ -20,6 +20,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -30,6 +31,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.test.platform.app.InstrumentationRegistry
 import com.kiran.nixdeck.data.Device
+import com.kiran.nixdeck.data.DeviceKind
 import com.kiran.nixdeck.data.DeviceCheck
 import com.kiran.nixdeck.data.DeviceRepository
 import com.kiran.nixdeck.data.DeviceStatus
@@ -104,6 +106,7 @@ class DeviceScreensTest {
         compose.setContent { NixdeckTheme { NixdeckApp(model) } }
         compose.waitForIdle()
         compose.onNodeWithText("Your devices.").assertIsDisplayed()
+        compose.onNodeWithText("Add Samsung TV").assertDoesNotExist()
         compose.onAllNodesWithText("ONLINE")[0].assertIsDisplayed()
         screenshot("deck-devices.png")
         compose.onNodeWithText("studio-linux").performScrollTo().performClick()
@@ -139,6 +142,32 @@ class DeviceScreensTest {
         compose.onNodeWithTag("device_details_list").performScrollToNode(hasText("Remove device"))
         compose.onNodeWithText("Remove device").assertIsDisplayed()
         compose.runOnUiThread { androidx.lifecycle.ViewModelStore().apply { put("test", model); clear() } }
+    }
+
+    @Test fun tvHasOnePowerIconThatTurnsOffWhenOnline() = tvPowerIcon(DeviceStatus.Online)
+
+    @Test fun tvHasOnePowerIconThatWakesWhenOffline() = tvPowerIcon(DeviceStatus.Offline)
+
+    private fun tvPowerIcon(status: DeviceStatus) {
+        val wake = AtomicInteger()
+        val off = AtomicInteger()
+        compose.setContent {
+            NixdeckTheme {
+                DeviceDetailScreen(
+                    DeviceUiState(device.copy(kind = DeviceKind.SamsungTv), paired = true,
+                        status = status, commands = listOf("Turn off")),
+                    hasPermission = true, onRefresh = {}, onPair = {},
+                    onRun = { off.incrementAndGet() }, onWake = { wake.incrementAndGet() }, onRemove = {},
+                )
+            }
+        }
+        compose.onNodeWithTag("tv_power").performScrollTo().performClick()
+        compose.onNodeWithContentDescription(if (status == DeviceStatus.Online) "Turn off TV" else "Turn on TV").assertIsDisplayed()
+        compose.onNodeWithText("Pair again").assertDoesNotExist()
+        compose.onNodeWithText("Turn on").assertDoesNotExist()
+        compose.onNodeWithText("Turn off").assertDoesNotExist()
+        assertEquals(if (status == DeviceStatus.Online) 1 else 0, off.get())
+        assertEquals(if (status == DeviceStatus.Offline) 1 else 0, wake.get())
     }
 
     private fun screenshot(name: String) {

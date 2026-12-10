@@ -13,6 +13,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.kiran.nixdeck.data.AndroidDeviceRepository
+import com.kiran.nixdeck.data.bindWakeSocketToLan
 import com.kiran.nixdeck.ui.DevicesViewModel
 import com.kiran.nixdeck.ui.NixdeckApp
 import com.kiran.nixdeck.ui.theme.NixdeckTheme
@@ -25,6 +26,7 @@ class MainActivity : ComponentActivity() {
                 require(modelClass.isAssignableFrom(DevicesViewModel::class.java))
                 return DevicesViewModel(AndroidDeviceRepository(
                     applicationContext.getSharedPreferences("paired_devices", MODE_PRIVATE),
+                    bindWakeSocket = { socket -> bindWakeSocketToLan(applicationContext, socket) },
                 )) as T
             }
         })[DevicesViewModel::class.java]

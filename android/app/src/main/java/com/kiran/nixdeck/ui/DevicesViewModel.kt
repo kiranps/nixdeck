@@ -3,11 +3,14 @@ package com.kiran.nixdeck.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kiran.nixdeck.data.Device
+import com.kiran.nixdeck.data.DeviceKind
 import com.kiran.nixdeck.data.DeviceRepository
 import com.kiran.nixdeck.data.DeviceStatus
 import com.kiran.nixdeck.data.SavedDevices
+import com.kiran.nixdeck.data.TV_POWER_OFF
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -64,7 +67,7 @@ class DevicesViewModel(private val repository: DeviceRepository) : ViewModel() {
                 val saved = repository.load()
                 tokens.putAll(saved.tokens)
                 // Prefer the paired record when older app versions saved duplicate identities.
-                saved.devices.sortedBy { it.address in tokens }.forEach(::mergeDevice)
+                saved.devices.sortedBy { it.tokenKey in tokens }.forEach(::mergeDevice)
                 mutableState.update { it.copy(loading = false) }
                 persist()
                 if (state.value.hasPermission) scan()
@@ -120,7 +123,7 @@ class DevicesViewModel(private val repository: DeviceRepository) : ViewModel() {
         if (!state.value.hasPermission) return null
         refreshJobs[key]?.takeIf { it.isActive }?.let { return it }
         val entry = state.value.devices.find { it.device.key == key } ?: return null
-        val token = tokens[entry.device.address]
+        val token = tokens[entry.device.tokenKey]
         val version = ++nextRefreshVersion
         refreshVersions[key] = version
         updateDevice(key) { it.copy(refreshing = true, error = null) }
@@ -166,13 +169,14 @@ class DevicesViewModel(private val repository: DeviceRepository) : ViewModel() {
 
     fun pair() {
         val pairing = state.value.pairing ?: return
-        if (pairing.code.length != 6 || pairing.submitting) return
+        if (pairing.submitting) return
         val entry = state.value.devices.find { it.device.key == pairing.deviceKey } ?: return
+        if (!state.value.hasPermission || (entry.device.kind != DeviceKind.SamsungTv && pairing.code.length != 6)) return
         mutableState.update { it.copy(pairing = pairing.copy(submitting = true, error = null)) }
         viewModelScope.launch {
             try {
                 val token = repository.pair(entry.device, pairing.code)
-                tokens[entry.device.address] = token
+                tokens[entry.device.tokenKey] = token
                 refreshJobs.remove(entry.device.key)?.cancel()
                 updateDevice(entry.device.key) { it.copy(paired = true) }
                 persist()
@@ -187,14 +191,18 @@ class DevicesViewModel(private val repository: DeviceRepository) : ViewModel() {
 
     fun runCommand(command: String) {
         val entry = state.value.selectedDevice ?: return
-        val token = tokens[entry.device.address] ?: return
-        if (entry.status != DeviceStatus.Online || entry.refreshing || entry.runningCommand != null || command !in entry.commands) return
+        val token = tokens[entry.device.tokenKey] ?: return
+        if (entry.status != DeviceStatus.Online || entry.refreshing || entry.runningCommand != null || entry.waking || command !in entry.commands) return
         val key = entry.device.key
         updateDevice(key) { it.copy(runningCommand = command, error = null) }
         viewModelScope.launch {
             try {
                 repository.run(entry.device, token, command)
-                mutableState.update { it.copy(message = "$command completed.") }
+                if (entry.device.kind == DeviceKind.SamsungTv && command == TV_POWER_OFF) {
+                    delay(2_000)
+                    refresh(key)?.join()
+                }
+                mutableState.update { it.copy(message = if (entry.device.kind == DeviceKind.SamsungTv) "$command signal sent." else "$command completed.") }
             } catch (error: Exception) {
                 error.rethrowCancellation()
                 updateDevice(key) { it.copy(error = error.message ?: "Could not run command.") }
@@ -206,13 +214,26 @@ class DevicesViewModel(private val repository: DeviceRepository) : ViewModel() {
 
     fun wakeDevice() {
         val entry = state.value.selectedDevice ?: return
-        if (!state.value.hasPermission || !entry.device.canWake || entry.waking) return
+        if (!state.value.hasPermission || !entry.device.canWake || entry.waking || entry.runningCommand != null) return
         val key = entry.device.key
         updateDevice(key) { it.copy(waking = true, error = null) }
         viewModelScope.launch {
             try {
                 repository.wake(entry.device)
-                mutableState.update { it.copy(message = "Wake signal sent. Refresh in a moment to check the device.") }
+                if (entry.device.kind == DeviceKind.SamsungTv) {
+                    repeat(6) {
+                        delay(2_000)
+                        if (state.value.devices.none { it.device.key == key }) return@launch
+                        refresh(key)?.join()
+                        if (state.value.devices.find { it.device.key == key }?.status == DeviceStatus.Online) {
+                            mutableState.update { it.copy(message = "TV is online.") }
+                            return@launch
+                        }
+                    }
+                    updateDevice(key) { it.copy(error = "Wake signal sent, but the TV has not responded. Check that network power-on is enabled on the TV and both devices are on the same network.") }
+                } else {
+                    mutableState.update { it.copy(message = "Wake signal sent. Refresh in a moment to check the device.") }
+                }
             } catch (error: Exception) {
                 error.rethrowCancellation()
                 updateDevice(key) { it.copy(error = error.message ?: "Could not send wake signal.") }
@@ -225,7 +246,7 @@ class DevicesViewModel(private val repository: DeviceRepository) : ViewModel() {
     fun removeDevice() {
         val entry = state.value.selectedDevice ?: return
         val key = entry.device.key
-        val token = tokens.remove(entry.device.address)
+        val token = tokens.remove(entry.device.tokenKey)
         removedDuringScan.add(entry.device)
         refreshVersions.remove(key)
         refreshJobs.remove(key)?.cancel()
@@ -259,15 +280,15 @@ class DevicesViewModel(private val repository: DeviceRepository) : ViewModel() {
             withMac.copy(deviceId = previous.device.deviceId)
         } else withMac
         val oldKeys = matches.map { it.device.key }.toSet()
-        val token = tokens[device.address] ?: matches.firstNotNullOfOrNull { tokens[it.device.address] }
+        val token = tokens[merged.tokenKey] ?: matches.firstNotNullOfOrNull { tokens[it.device.tokenKey] }
         matches.forEach { entry ->
             if (entry.device.key != merged.key || entry.device.address != merged.address) {
                 refreshVersions.remove(entry.device.key)
                 refreshJobs.remove(entry.device.key)?.cancel()
             }
-            if (entry.device.address != merged.address) tokens.remove(entry.device.address)
+            if (entry.device.tokenKey != merged.tokenKey) tokens.remove(entry.device.tokenKey)
         }
-        if (token != null) tokens[merged.address] = token
+        if (token != null) tokens[merged.tokenKey] = token
         mutableState.update { current ->
             val entry = (previous ?: DeviceUiState(merged)).copy(
                 device = merged,

@@ -2,6 +2,9 @@ package com.kiran.nixdeck.data
 
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -20,7 +23,11 @@ private const val DISCOVERY_PORT = 5831
 private const val DISCOVERY_WINDOW_MS = 5_000L
 
 /** Keeps the existing preferences and wire protocol compatible with installed clients. */
-class AndroidDeviceRepository(private val preferences: SharedPreferences) : DeviceRepository {
+class AndroidDeviceRepository(
+    private val preferences: SharedPreferences,
+    private val bindWakeSocket: (DatagramSocket) -> Unit = {},
+) : DeviceRepository {
+    private val samsung = SamsungTvClient()
     override suspend fun load(): SavedDevices = withContext(Dispatchers.IO) {
         val saved = runCatching {
             JSONObject(preferences.getString("known_devices", "{}").orEmpty())
@@ -28,14 +35,18 @@ class AndroidDeviceRepository(private val preferences: SharedPreferences) : Devi
         val devices = saved.keys().asSequence().mapNotNull { key ->
             runCatching {
                 val item = saved.getJSONObject(key)
-                val hostname = item.optString("hostname", "linux")
+                val television = item.optString("kind") == "SamsungTv"
+                val rawHostname = item.optString("hostname", "linux")
+                val hostname = if (television) SamsungTvProtocol.cleanName(rawHostname) else rawHostname
+                val rawName = item.optString("name", hostname)
                 Device(
-                    name = item.optString("name", hostname),
+                    name = if (television) SamsungTvProtocol.cleanName(rawName) else rawName,
                     hostname = hostname,
                     address = item.getString("address"),
                     port = item.optInt("port", 5832),
                     macAddress = item.optString("mac_address", "unknown"),
                     deviceId = item.optString("device_id", ""),
+                    kind = if (television) DeviceKind.SamsungTv else DeviceKind.Computer,
                 )
             }.getOrNull()
         }.toList()
@@ -54,7 +65,8 @@ class AndroidDeviceRepository(private val preferences: SharedPreferences) : Devi
                 .put("address", device.address)
                 .put("port", device.port)
                 .put("mac_address", device.macAddress)
-                .put("device_id", device.deviceId))
+                .put("device_id", device.deviceId)
+                .put("kind", device.kind.name))
         }
         preferences.edit {
             preferences.all.keys.filter { it != "known_devices" && it !in saved.tokens }
@@ -64,46 +76,45 @@ class AndroidDeviceRepository(private val preferences: SharedPreferences) : Devi
         }
     }
 
-    override suspend fun discover(): List<Device> = withContext(Dispatchers.IO) { discoverMachines() }
+    override suspend fun discover(): List<Device> = withContext(Dispatchers.IO) {
+        coroutineScope {
+            val televisions = async { runCatching { samsung.discover() }.onFailure {
+                if (it is CancellationException) throw it
+            } }
+            val computers = async { runCatching { discoverMachines() }.onFailure {
+                if (it is CancellationException) throw it
+            } }
+            val computerResult = computers.await()
+            val televisionResult = televisions.await()
+            if (computerResult.isFailure && televisionResult.isFailure) throw computerResult.exceptionOrNull()!!
+            computerResult.getOrDefault(emptyList()) + televisionResult.getOrDefault(emptyList())
+        }
+    }
     override suspend fun check(device: Device, token: String?): DeviceCheck =
-        withContext(Dispatchers.IO) { refreshMachine(device, token) }
+        withContext(Dispatchers.IO) {
+            if (device.kind == DeviceKind.SamsungTv) samsung.check(device, token) else refreshMachine(device, token)
+        }
     override suspend fun pair(device: Device, code: String): String =
-        withContext(Dispatchers.IO) { pairWithMachine(device, code) }
+        withContext(Dispatchers.IO) {
+            if (device.kind == DeviceKind.SamsungTv) samsung.pair(device) else pairWithMachine(device, code)
+        }
     override suspend fun run(device: Device, token: String, command: String) =
-        withContext(Dispatchers.IO) { runRemoteCommand(device, token, command) }
+        withContext(Dispatchers.IO) {
+            if (device.kind == DeviceKind.SamsungTv) samsung.powerOff(device, token, command)
+            else runRemoteCommand(device, token, command)
+        }
     override suspend fun revoke(device: Device, token: String) =
-        withContext(Dispatchers.IO) { unpairFromMachine(device, token) }
+        withContext(Dispatchers.IO) {
+            // Samsung grants are managed on the TV; removing here forgets the local token.
+            if (device.kind != DeviceKind.SamsungTv) unpairFromMachine(device, token)
+        }
     override suspend fun wake(device: Device) =
-        withContext(Dispatchers.IO) { sendWakeOnLan(device.macAddress) }
+        withContext(Dispatchers.IO) { WakeOnLan.send(device.macAddress, bindWakeSocket) }
 }
 
 private fun pairWithMachine(machine: Device, code: String): String {
     val response = sendJsonRequest(machine, "/pair", JSONObject().put("code", code).toString())
     return JSONObject(response).getString("token")
-}
-
-private fun String.isValidMacAddress(): Boolean =
-    matches(Regex("(?i)^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$"))
-
-private fun sendWakeOnLan(macAddress: String) {
-    require(macAddress.isValidMacAddress()) { "This device has no valid MAC address for Wake-on-LAN." }
-    val macBytes = macAddress.split(":").map { it.toInt(16).toByte() }
-    val packet = ByteArray(6 + 16 * macBytes.size)
-    packet.fill(0xFF.toByte(), 0, 6)
-    repeat(16) { repetition ->
-        macBytes.forEachIndexed { index, byte -> packet[6 + repetition * macBytes.size + index] = byte }
-    }
-    DatagramSocket().use { socket ->
-        socket.broadcast = true
-        socket.send(
-            DatagramPacket(
-                packet,
-                packet.size,
-                InetAddress.getByName("255.255.255.255"),
-                9,
-            ),
-        )
-    }
 }
 
 private fun refreshMachine(machine: Device, token: String?): DeviceCheck {
