@@ -2,7 +2,7 @@
 
 Open this directory in Android Studio, or build a debug APK with `./gradlew assembleDebug`.
 
-On launch, the app shows previously discovered devices and scans the local network for new ones. It saves each device's name, address, and MAC address on the phone, and shows **Online** or **Offline** beside each device name. Open a device to check its status and load commands; swipe down from the top of its detail screen to refresh both. Use the back button in the app bar to return to the list.
+On launch, the app shows previously discovered devices and scans the local network for new ones. It saves each device's name, address, and MAC address on the phone, and shows **Online** or **Offline** beside each device name. Open a device to check its status and load commands; swipe down from the top of its detail screen to refresh both. Use the back button in the app bar to return to the list. Returning from device details or bringing the app into the foreground refreshes saved device statuses and scans for devices again. If a scan is already running, these events queue one follow-up scan. Local network permission is required.
 
 With an updated Linux service, the app also saves its persistent device ID. IP,
 network, hostname, and interface changes update that computer's existing entry
@@ -28,7 +28,11 @@ Linux service is required for the TV. This ports the behavior of the
 
 1. Turn on the TV and connect the phone to the same local network. Tap **Scan for
    devices**. The app searches for Samsung TVs using SSDP and reads their metadata
-   on port 8001. Saved TVs stay in the list when in standby.
+   at `https://<TV address>:8002/api/v2/`, accepting the TV’s self-signed certificate.
+   Status follows the reported `PowerState`: `on` is **Online**, `standby` or `off`
+   is **Standby**, and an unrecognized value is **Unchecked**. An unreachable TV
+   shows **Offline**. Saved TVs stay listed in standby and the paired power
+   toggle remains available.
 2. Open the TV, tap **Pair device**, and choose **Allow** on the TV when Nixdeck
    requests access. No six-digit code is needed. The TV-issued token is saved in
    the app's private preferences and reused on later connections to port 8002.

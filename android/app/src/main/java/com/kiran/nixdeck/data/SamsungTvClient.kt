@@ -34,12 +34,12 @@ internal const val TV_POWER_TOGGLE = "Power"
 
 /** Samsung Tizen's local v2 API. No Python process or intermediary server is needed. */
 internal class SamsungTvClient(
-    private val http: OkHttpClient = OkHttpClient.Builder()
+    private val http: OkHttpClient = samsungRemoteClient().newBuilder()
         .connectTimeout(2, TimeUnit.SECONDS).readTimeout(3, TimeUnit.SECONDS).build(),
     private val remote: OkHttpClient = samsungRemoteClient(),
 ) {
     fun describe(address: String): Device {
-        val url = HttpUrl.Builder().scheme("http").host(address).port(8001)
+        val url = HttpUrl.Builder().scheme("https").host(address).port(8002)
             .addPathSegments("api/v2/").build()
         val json = http.newCall(Request.Builder().url(url).build()).execute().use { response ->
             if (!response.isSuccessful) throw IOException("TV returned HTTP ${response.code}.")
@@ -49,7 +49,7 @@ internal class SamsungTvClient(
     }
 
     fun check(device: Device, token: String?): DeviceCheck {
-        val url = HttpUrl.Builder().scheme("http").host(device.address).port(8001)
+        val url = HttpUrl.Builder().scheme("https").host(device.address).port(8002)
             .addPathSegments("api/v2/").build()
         return try {
             http.newCall(Request.Builder().url(url).build()).execute().use { response ->
@@ -59,11 +59,19 @@ internal class SamsungTvClient(
                 if (device.deviceId.isNotBlank() && actual.deviceId != device.deviceId) {
                     return DeviceCheck(DeviceStatus.Offline, error = "A different TV is using this address. Scan again.")
                 }
-                val standby = json.getJSONObject("device").optString("PowerState").equals("standby", true) ||
-                    json.getJSONObject("device").optString("PowerState").equals("off", true)
+                val powerState = when (json.getJSONObject("device").optString("PowerState").trim().lowercase()) {
+                    "on" -> DevicePowerState.On
+                    "standby", "off" -> DevicePowerState.Standby
+                    else -> DevicePowerState.Unknown
+                }
                 DeviceCheck(
-                    if (standby) DeviceStatus.Offline else DeviceStatus.Online,
-                    if (token != null) listOf(TV_POWER_TOGGLE) else emptyList(),
+                    status = when (powerState) {
+                        DevicePowerState.On -> DeviceStatus.Online
+                        DevicePowerState.Standby -> DeviceStatus.Standby
+                        DevicePowerState.Unknown -> DeviceStatus.Unknown
+                    },
+                    commands = if (token != null) listOf(TV_POWER_TOGGLE) else emptyList(),
+                    powerState = powerState,
                 )
             }
         } catch (_: IOException) {
@@ -206,7 +214,7 @@ internal object SamsungTvProtocol {
 
 @SuppressLint("CustomX509TrustManager") // Samsung’s local API requires accepting its self-signed certificate.
 private fun samsungRemoteClient(): OkHttpClient {
-    // Samsung TVs use self-signed certificates. This client is used only for their local remote endpoint;
+    // Samsung TVs use self-signed certificates. This client is used only for their local metadata and remote endpoints;
     // regular HTTP clients and Android's global TLS configuration keep their default trust settings.
     val trust = object : X509TrustManager {
         override fun checkClientTrusted(chain: Array<out X509Certificate>, authType: String) = Unit

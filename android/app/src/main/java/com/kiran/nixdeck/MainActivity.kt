@@ -45,7 +45,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        devicesViewModel.setPermission(
+        devicesViewModel.onForeground(
             Build.VERSION.SDK_INT < 37 || ContextCompat.checkSelfPermission(
                 this, Manifest.permission.ACCESS_LOCAL_NETWORK,
             ) == PackageManager.PERMISSION_GRANTED,

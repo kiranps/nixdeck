@@ -26,6 +26,8 @@ class SamsungTvClientTest {
     private lateinit var client: SamsungTvClient
     private lateinit var tv: Device
     private var info = fixture()
+    private var unavailable = false
+    private var metadataUrl: HttpUrl? = null
     private val messages = LinkedBlockingQueue<String>()
 
     @Before fun setUp() {
@@ -36,6 +38,8 @@ class SamsungTvClientTest {
         val clientTls = HandshakeCertificates.Builder().addTrustedCertificate(certificate.certificate).build()
         val remote = OkHttpClient.Builder().sslSocketFactory(clientTls.sslSocketFactory(), clientTls.trustManager).build()
         val http = OkHttpClient.Builder().addInterceptor { chain ->
+            metadataUrl = chain.request().url
+            if (unavailable) throw IOException("TV unreachable")
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                 .body(info.toString().toResponseBody()).build()
         }.build()
@@ -130,7 +134,7 @@ class SamsungTvClientTest {
 
     @Test fun standbyTvReceivesWebSocketPowerToggle() = runBlocking {
         info.getJSONObject("device").put("PowerState", "standby")
-        assertEquals(DeviceStatus.Offline, client.check(tv, "token").status)
+        assertEquals(DeviceStatus.Standby, client.check(tv, "token").status)
         remoteReply(token = null)
         client.togglePower(tv, "token", TV_POWER_TOGGLE)
         assertEquals("token", server.takeRequest(2, TimeUnit.SECONDS)!!.requestUrl!!.queryParameter("token"))
@@ -148,6 +152,30 @@ class SamsungTvClientTest {
         try { client.togglePower(tv, "token", TV_POWER_TOGGLE); fail("Expected identity mismatch") }
         catch (error: IOException) { assertTrue(error.message!!.contains("different TV")) }
         assertEquals(0, server.requestCount)
+    }
+
+    @Test fun statusFollowsHttpsPowerState() {
+        for (value in listOf("standby", "off", "on", "")) {
+            info.getJSONObject("device").put("PowerState", value)
+            val check = client.check(tv, "token")
+            assertEquals(when (value) {
+                "on" -> DeviceStatus.Online
+                "standby", "off" -> DeviceStatus.Standby
+                else -> DeviceStatus.Unknown
+            }, check.status)
+            assertEquals("https", metadataUrl!!.scheme)
+            assertEquals(8002, metadataUrl!!.port)
+            assertEquals("/api/v2/", metadataUrl!!.encodedPath)
+            assertEquals(when (value) {
+                "standby", "off" -> DevicePowerState.Standby
+                "on" -> DevicePowerState.On
+                else -> DevicePowerState.Unknown
+            }, check.powerState)
+        }
+        unavailable = true
+        val check = client.check(tv, "token")
+        assertEquals(DeviceStatus.Offline, check.status)
+        assertEquals(DevicePowerState.Unknown, check.powerState)
     }
 
     @Test fun refreshExposesPowerCommandOnlyWithToken() {

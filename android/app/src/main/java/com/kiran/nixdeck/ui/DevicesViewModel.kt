@@ -3,6 +3,7 @@ package com.kiran.nixdeck.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.kiran.nixdeck.data.Device
+import com.kiran.nixdeck.data.DevicePowerState
 import com.kiran.nixdeck.data.DeviceKind
 import com.kiran.nixdeck.data.DeviceRepository
 import com.kiran.nixdeck.data.DeviceStatus
@@ -28,6 +29,7 @@ data class DeviceUiState(
     val waking: Boolean = false,
     val checkedAt: Long? = null,
     val error: String? = null,
+    val powerState: DevicePowerState = DevicePowerState.Unknown,
 )
 
 data class PairingState(
@@ -58,6 +60,7 @@ class DevicesViewModel(private val repository: DeviceRepository) : ViewModel() {
     private val refreshJobs = mutableMapOf<String, Job>()
     private val refreshVersions = mutableMapOf<String, Long>()
     private var nextRefreshVersion = 0L
+    private var rescanPending = false
     private val removedDuringScan = mutableListOf<Device>()
     private val saveMutex = Mutex()
 
@@ -84,8 +87,21 @@ class DevicesViewModel(private val repository: DeviceRepository) : ViewModel() {
         if (granted && changed && !state.value.loading) scan()
     }
 
+    fun onForeground(granted: Boolean) {
+        val alreadyGranted = state.value.hasPermission
+        setPermission(granted)
+        // Permission changes already trigger the initial scan once loading finishes.
+        if (granted && alreadyGranted) refreshAndScan()
+    }
+
+    private fun refreshAndScan() {
+        if (!state.value.hasPermission) return
+        if (state.value.scanning) rescanPending = true else scan()
+    }
+
     fun scan() {
         if (state.value.scanning || state.value.loading || !state.value.hasPermission) return
+        rescanPending = false
         removedDuringScan.clear()
         mutableState.update { it.copy(scanning = true, scanError = null) }
         viewModelScope.launch {
@@ -102,6 +118,10 @@ class DevicesViewModel(private val repository: DeviceRepository) : ViewModel() {
                 mutableState.update { it.copy(scanError = error.message ?: "Could not scan this network. Try again.") }
             } finally {
                 mutableState.update { it.copy(scanning = false) }
+                if (rescanPending) {
+                    rescanPending = false
+                    scan()
+                }
             }
         }
     }
@@ -112,7 +132,9 @@ class DevicesViewModel(private val repository: DeviceRepository) : ViewModel() {
     }
 
     fun goBack() {
+        val returningToList = state.value.selectedKey != null
         mutableState.update { it.copy(selectedKey = null) }
+        if (returningToList) refreshAndScan()
     }
 
     fun refreshSelected() {
@@ -133,7 +155,7 @@ class DevicesViewModel(private val repository: DeviceRepository) : ViewModel() {
                 updateDevice(key) { current ->
                     if (current.device.address != entry.device.address || refreshVersions[key] != version) current
                     else current.copy(
-                        status = result.status, commands = result.commands,
+                        status = result.status, commands = result.commands, powerState = result.powerState,
                         error = result.error, checkedAt = System.currentTimeMillis(),
                     )
                 }

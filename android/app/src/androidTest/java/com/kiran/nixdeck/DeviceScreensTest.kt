@@ -148,6 +148,8 @@ class DeviceScreensTest {
 
     @Test fun tvHasOnePowerIconThatTogglesWhenOffline() = tvPowerIcon(DeviceStatus.Offline)
 
+    @Test fun standbyTvShowsStandbyAndKeepsPowerToggleAvailable() = tvPowerIcon(DeviceStatus.Standby)
+
     private fun tvPowerIcon(status: DeviceStatus) {
         val wake = AtomicInteger()
         val off = AtomicInteger()
@@ -161,6 +163,7 @@ class DeviceScreensTest {
                 )
             }
         }
+        if (status == DeviceStatus.Standby) compose.onNodeWithText("STANDBY").assertIsDisplayed()
         compose.onNodeWithTag("tv_power").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Toggle TV power").assertIsDisplayed()
         compose.onNodeWithText("Pair again").assertDoesNotExist()

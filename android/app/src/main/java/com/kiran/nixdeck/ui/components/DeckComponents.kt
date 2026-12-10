@@ -116,6 +116,7 @@ fun StatusBadge(status: DeviceStatus, checking: Boolean = false) {
         Text(
             when (status) {
                 DeviceStatus.Online -> "ONLINE"
+                DeviceStatus.Standby -> "STANDBY"
                 DeviceStatus.Offline -> "OFFLINE"
                 DeviceStatus.Unknown -> if (checking) "CHECKING" else "UNCHECKED"
             },

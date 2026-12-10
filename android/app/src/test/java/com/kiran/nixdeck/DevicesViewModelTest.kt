@@ -2,6 +2,7 @@ package com.kiran.nixdeck
 
 import androidx.lifecycle.ViewModelStore
 import com.kiran.nixdeck.data.Device
+import com.kiran.nixdeck.data.DevicePowerState
 import com.kiran.nixdeck.data.DeviceKind
 import com.kiran.nixdeck.data.DeviceCheck
 import com.kiran.nixdeck.data.DeviceRepository
@@ -400,6 +401,97 @@ class DevicesViewModelTest {
         model.wakeDevice()
         advanceUntilIdle()
         assertEquals(0, repository.wakes)
+    }
+
+    @Test fun standbyTvShowsStandbyAndUnreachableTvShowsOffline() = runTest {
+        val tv = device.copy(kind = DeviceKind.SamsungTv, deviceId = "uuid:tv", port = 8002)
+        val repository = FakeRepository(SavedDevices(listOf(tv)))
+        repository.result = DeviceCheck(DeviceStatus.Standby, powerState = DevicePowerState.Standby)
+        val model = model(repository)
+        model.setPermission(true)
+        advanceUntilIdle()
+        model.openDevice(tv.key)
+        advanceUntilIdle()
+        assertEquals(DeviceStatus.Standby, model.state.value.selectedDevice!!.status)
+        assertEquals(DevicePowerState.Standby, model.state.value.selectedDevice!!.powerState)
+        repository.result = DeviceCheck(DeviceStatus.Offline)
+        model.refreshSelected()
+        advanceUntilIdle()
+        assertEquals(DeviceStatus.Offline, model.state.value.selectedDevice!!.status)
+        assertEquals(DevicePowerState.Unknown, model.state.value.selectedDevice!!.powerState)
+    }
+
+    @Test fun returningToListChecksSavedDevicesAndDiscoversNewOnes() = runTest {
+        val repository = FakeRepository(SavedDevices(listOf(device)))
+        val model = model(repository)
+        model.onForeground(true)
+        advanceUntilIdle()
+        model.openDevice(device.key)
+        advanceUntilIdle()
+        val checksBefore = repository.checkTokens.size
+        val other = device.copy(name = "other", hostname = "other", address = "192.168.1.99", macAddress = "11:22:33:44:55:66")
+        repository.result = DeviceCheck(DeviceStatus.Offline)
+        repository.discovery = { listOf(other) }
+        model.goBack()
+        advanceUntilIdle()
+        assertNull(model.state.value.selectedKey)
+        assertEquals(2, repository.discoveryCalls)
+        assertTrue(repository.checkTokens.size > checksBefore)
+        assertEquals(2, model.state.value.devices.size)
+        assertEquals(DeviceStatus.Offline, model.state.value.devices.first { it.device.key == device.key }.status)
+    }
+
+    @Test fun foregroundRefreshesAgainWithExistingPermissionAndKeepsDetailOpen() = runTest {
+        val repository = FakeRepository(SavedDevices(listOf(device)))
+        val model = model(repository)
+        model.onForeground(true)
+        advanceUntilIdle()
+        assertEquals(1, repository.discoveryCalls)
+        model.openDevice(device.key)
+        advanceUntilIdle()
+        val checksBefore = repository.checkTokens.size
+        repository.result = DeviceCheck(DeviceStatus.Offline)
+        model.onForeground(true)
+        advanceUntilIdle()
+        assertEquals(2, repository.discoveryCalls)
+        assertTrue(repository.checkTokens.size > checksBefore)
+        assertEquals(device.key, model.state.value.selectedKey)
+        assertEquals(DeviceStatus.Offline, model.state.value.selectedDevice!!.status)
+    }
+
+    @Test fun repeatedRefreshEventsDuringScanQueueOnlyOneFollowUpScan() = runTest {
+        val discovery = CompletableDeferred<List<Device>>()
+        val repository = FakeRepository(SavedDevices(listOf(device)))
+        repository.discovery = { discovery.await() }
+        val model = model(repository)
+        model.onForeground(true)
+        runCurrent()
+        model.openDevice(device.key)
+        model.goBack()
+        model.onForeground(true)
+        model.onForeground(true)
+        runCurrent()
+        assertEquals(1, repository.discoveryCalls)
+        repository.discovery = { emptyList() }
+        discovery.complete(emptyList())
+        advanceUntilIdle()
+        assertEquals(2, repository.discoveryCalls)
+        assertFalse(model.state.value.scanning)
+    }
+
+    @Test fun foregroundAndBackDoNotScanWithoutPermission() = runTest {
+        val repository = FakeRepository(SavedDevices(listOf(device)))
+        val model = model(repository)
+        model.onForeground(false)
+        advanceUntilIdle()
+        model.openDevice(device.key)
+        model.goBack()
+        advanceUntilIdle()
+        assertEquals(0, repository.discoveryCalls)
+        assertTrue(repository.checkTokens.isEmpty())
+        model.onForeground(true)
+        advanceUntilIdle()
+        assertEquals(1, repository.discoveryCalls)
     }
 
     private class FakeRepository(initial: SavedDevices) : DeviceRepository {

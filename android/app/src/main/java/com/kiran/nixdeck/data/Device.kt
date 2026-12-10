@@ -39,12 +39,15 @@ data class Device(
         get() = "${if (address.contains(':')) "[$address]" else address}:$port"
 }
 
-enum class DeviceStatus { Unknown, Online, Offline }
+enum class DeviceStatus { Unknown, Online, Standby, Offline }
+
+enum class DevicePowerState { Unknown, On, Standby }
 
 data class DeviceCheck(
     val status: DeviceStatus,
     val commands: List<String> = emptyList(),
     val error: String? = null,
+    val powerState: DevicePowerState = DevicePowerState.Unknown,
 )
 
 data class SavedDevices(
