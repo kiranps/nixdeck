@@ -94,6 +94,11 @@ class AndroidDeviceRepository(
         withContext(Dispatchers.IO) {
             if (device.kind == DeviceKind.SamsungTv) samsung.check(device, token) else refreshMachine(device, token)
         }
+    override suspend fun requestPairing(device: Device) {
+        if (device.kind == DeviceKind.Computer) withContext(Dispatchers.IO) {
+            sendJsonRequest(device, "/pairing-request", "{}")
+        }
+    }
     override suspend fun pair(device: Device, code: String): String =
         withContext(Dispatchers.IO) {
             if (device.kind == DeviceKind.SamsungTv) samsung.pair(device) else pairWithMachine(device, code)

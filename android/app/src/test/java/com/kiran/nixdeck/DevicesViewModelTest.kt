@@ -258,6 +258,26 @@ class DevicesViewModelTest {
         assertEquals(mapOf(moved.address to "token"), repository.saved.tokens)
     }
 
+    @Test fun openingPairingRequestsNotificationOnceAndKeepsManualCodeOnFailure() = runTest {
+        val repository = FakeRepository(SavedDevices(listOf(device)))
+        repository.requestPairingAction = { throw java.io.IOException("Run nixdeck pair on the computer.") }
+        val model = model(repository)
+        model.setPermission(true)
+        advanceUntilIdle()
+        model.openDevice(device.key)
+        advanceUntilIdle()
+        model.showPairing()
+        model.showPairing()
+        model.setPairingCode("123456")
+        advanceUntilIdle()
+        assertEquals(1, repository.pairingRequests)
+        assertEquals("123456", model.state.value.pairing?.code)
+        assertEquals("Run nixdeck pair on the computer.", model.state.value.pairing?.error)
+        model.pair()
+        advanceUntilIdle()
+        assertTrue(model.state.value.selectedDevice!!.paired)
+    }
+
     @Test fun pairingSuccessIsPreservedWhenCommandFetchFails() = runTest {
         val repository = FakeRepository(SavedDevices(listOf(device)))
         val model = model(repository)
@@ -311,6 +331,7 @@ class DevicesViewModelTest {
         model.showPairing()
         model.pair()
         advanceUntilIdle()
+        assertEquals(0, repository.pairingRequests)
         assertEquals("", repository.pairingCode)
         assertTrue(model.state.value.selectedDevice!!.paired)
         assertEquals("new-token", repository.saved.tokens[tv.tokenKey])
@@ -539,6 +560,8 @@ class DevicesViewModelTest {
     private class FakeRepository(initial: SavedDevices) : DeviceRepository {
         var saved = initial
         var pairingCode: String? = null
+        var pairingRequests = 0
+        var requestPairingAction: suspend () -> Unit = {}
         var result = DeviceCheck(DeviceStatus.Online)
         var discovery: suspend () -> List<Device> = { emptyList() }
         var runAction: suspend () -> Unit = {}
@@ -556,6 +579,7 @@ class DevicesViewModelTest {
         override suspend fun check(device: Device, token: String?): DeviceCheck {
             checkTokens.add(token); checkAddresses.add(device.address); return result
         }
+        override suspend fun requestPairing(device: Device) { pairingRequests++; requestPairingAction() }
         override suspend fun pair(device: Device, code: String): String { pairingCode = code; return "new-token" }
         override suspend fun run(device: Device, token: String, command: String) { runs++; executedCommands.add(command); runAction() }
         override suspend fun revoke(device: Device, token: String) { revocations++ }

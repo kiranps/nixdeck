@@ -73,23 +73,24 @@ The Nix package fetches a versioned musl release archive for x86_64 or ARM64 Lin
 
 ### Power-off and suspend permissions
 
-The module grants power-off and suspend permissions by default because the background service cannot show an authentication prompt. In a NixOS configuration module with `pkgs` in its arguments, configure the commands you want to expose:
+Shutdown and Sleep are available automatically, even without a `commands.json`
+file or any configured commands. They run `systemctl --no-ask-password poweroff`
+and `systemctl --no-ask-password suspend`. Android shows them with power and moon
+icons in two equal-width columns. Custom `shutdown` or `sleep` entries override
+these defaults; other commands remain available below them.
 
-```nix
-{ pkgs, ... }: {
-  services.nixdeck = {
-    enable = true;
-    commands = {
-      poweroff = "${pkgs.systemd}/bin/systemctl poweroff";
-      suspend = "${pkgs.systemd}/bin/systemctl suspend";
-    };
-  };
-}
-```
+The module grants power-off and suspend permissions by default because the
+background service cannot show an authentication prompt.
+`powerManagement.allowedActions` defaults to `[ "power-off" "suspend" ]` and
+accepts only `"power-off"` and `"suspend"`. Set
+`services.nixdeck.powerManagement.allowedActions = [];` to disable both
+permissions, or specify a single entry to allow only that action. Buttons remain
+visible, but an action without permission fails. The rule grants selected logind
+actions to the `nixdeck` user, including when other users are logged in, and
+respects inhibitor locks. It does not grant reboot, hibernate, or permission to
+override inhibitors.
 
-`powerManagement.allowedActions` defaults to `[ "power-off" "suspend" ]` and accepts only `"power-off"` and `"suspend"`. Set `services.nixdeck.powerManagement.allowedActions = [];` to disable both permissions, or specify a single entry to allow only that action. It grants the selected logind actions to the `nixdeck` user, including when other users are logged in. Inhibitor locks are still respected; the rule does not grant reboot, hibernate, or permission to override inhibitors. Permission alone does not add a command to Android: commands must also be configured in `services.nixdeck.commands`.
-
-Update the Nixdeck input in your host flake (for example, `nix flake update nixdeck` if the input is named `nixdeck`), then run `sudo nixos-rebuild switch --flake .#YOUR_HOST` from your host configuration directory. The module enables polkit when Nixdeck is enabled and the allowed-actions list is nonempty. The service remains unprivileged and retains its hardening; no sudo rule is needed. Without these permissions, power commands may fail with “interactive authentication” or “Access denied” in the journal.
+Update the Nixdeck input in your host flake (for example, `nix flake update nixdeck` if the input is named `nixdeck`), then run `sudo nixos-rebuild switch --flake .#YOUR_HOST` from your host configuration directory. The module enables polkit for power permissions and desktop notification helpers. The service remains unprivileged and retains its hardening; no sudo rule is needed. Without these permissions, power commands may fail with “interactive authentication” or “Access denied” in the journal.
 
 ### Volume, mute, and screen lock
 
@@ -124,6 +125,18 @@ Android; detailed desktop-action logs are available with, for example,
 
 The service sends a JSON announcement every three seconds to broadcast address `255.255.255.255`, UDP port `5831`. It serves pairing and command-list requests on TCP port `5832` by default. Both ports are within the allowed 5000–9000 range. `NIXDECK_PORT`, if set, must also be within that range. Allow both ports on the local firewall.
 
+Selecting **Pair device** in Android requests a desktop notification containing
+the six-digit code. On NixOS, the module creates fixed notification helpers for
+configured normal users and delivers the notification through each logged-in
+user's session bus. A desktop notification daemon must be running. Nixdeck may
+start only these fixed helpers; the network service keeps its unprivileged user.
+For a manually launched service, install `notify-send` and run Nixdeck in your
+desktop session so it can reach the session bus.
+
+Notification requests are limited to one every 30 seconds. The network response
+contains no pairing code. If notifications are unavailable (including on a
+headless computer), Android keeps manual code entry available.
+
 The service does not print its six-digit pairing code at startup. To print the current code from a separate terminal while the service is running, run:
 
 ```sh
@@ -157,7 +170,7 @@ For a manually launched service, commands can be configured as a JSON object in 
 
 Tapping a command name in the app sends that name to Linux. The service looks up its value in `commands.json` and runs it with `/bin/sh` as the Linux service user, with a 30-second timeout. Use `nixdeck logs` to view command stdout and stderr or `nixdeck logs -f` to follow them. With `nixdeck run`, command output appears in the current terminal. Override the paths with `NIXDECK_COMMANDS_FILE` and `NIXDECK_TOKENS_FILE` if needed.
 
-Use **Unpair** in Android to revoke that phone's token on Linux and remove the saved token from the phone. Paired phones can run every command in this file with the Linux service user's permissions. Pairing and command traffic currently uses plain HTTP on the local network, so use the service only on a trusted Wi-Fi network and include only commands you are willing to run from the phone.
+Use **Unpair** in Android to revoke that phone's token on Linux and remove the saved token from the phone. Paired phones can run the built-in power actions and every command in this file with the Linux service user's permissions. Pairing and command traffic currently uses plain HTTP on the local network, so use the service only on a trusted Wi-Fi network and include only commands you are willing to run from the phone.
 
 The Android app expects protocol `nixdeck-discovery-v1` and the same JSON fields: `protocol`, `name`, `hostname`, and `port`.
 
@@ -178,3 +191,11 @@ never mixed. The reader follows the kernel’s
 Android displays battery percentage and charging state on the list and detail
 screens after pairing. Both the Linux service and Android app must be updated;
 updating only Android cannot add battery data to an older service.
+
+## Local checks
+
+Run `cargo test --locked` for unit checks. After `cargo build --locked`, run
+`python3 -m unittest discover -s tests -p test_service.py` for HTTP checks of
+pairing notifications, rate limiting, authentication, default power commands,
+and custom overrides. The HTTP test uses harmless replacements for power actions
+and a temporary notification helper; it never shuts down or suspends the host.

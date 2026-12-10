@@ -187,14 +187,31 @@ fun DeviceDetailScreen(
                     entry.commands.isEmpty() -> item {
                         InfoPanel("No commands yet.", "Add commands to this computer’s Nixdeck configuration, then pull down to refresh.")
                     }
-                    else -> items(entry.commands, key = { it }) { command ->
-                        DeckButton(
-                            text = if (entry.runningCommand == command) "Running $command…" else command,
-                            onClick = { onRun(command) },
-                            loading = entry.runningCommand == command,
-                            enabled = hasPermission && !entry.refreshing && entry.runningCommand == null,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
+                    else -> {
+                        val powerCommands = listOf("shutdown", "sleep").filter { it in entry.commands }
+                        if (powerCommands.isNotEmpty()) item(key = "power_actions") {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                powerCommands.forEach { command ->
+                                    DeckButton(
+                                        text = if (command == "shutdown") "Shutdown" else "Sleep",
+                                        icon = if (command == "shutdown") DeckIcons.Power else DeckIcons.Sleep,
+                                        onClick = { onRun(command) },
+                                        loading = entry.runningCommand == command,
+                                        enabled = hasPermission && !entry.refreshing && entry.runningCommand == null,
+                                        modifier = Modifier.weight(1f).testTag("computer_$command"),
+                                    )
+                                }
+                            }
+                        }
+                        items(entry.commands.filterNot { it in powerCommands }, key = { it }) { command ->
+                            DeckButton(
+                                text = if (entry.runningCommand == command) "Running $command…" else command,
+                                onClick = { onRun(command) },
+                                loading = entry.runningCommand == command,
+                                enabled = hasPermission && !entry.refreshing && entry.runningCommand == null,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
                     }
                 }
             }

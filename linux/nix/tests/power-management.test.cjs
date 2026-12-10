@@ -55,11 +55,11 @@ const desktopRules = loadRules(fixtures.desktop);
 for (const user of ["nixdeck", "alice", "root", "nixdeck-other"]) {
   for (const unit of ["nixdeck-desktop-volume_up.service", "nixdeck-desktop-volume_down.service",
     "nixdeck-desktop-mute.service", "nixdeck-desktop-lock.service", "sshd.service",
-    "nixdeck.service", "nixdeck-desktop-shell.service", undefined]) {
+    "nixdeck.service", "nixdeck-desktop-shell.service", "nixdeck-pair-alice.service", "nixdeck-pair-root.service", undefined]) {
     for (const verb of ["start", "stop", "restart", "reload", undefined]) {
       const expected = user === "nixdeck" && verb === "start" && [
         "nixdeck-desktop-volume_up.service", "nixdeck-desktop-volume_down.service",
-        "nixdeck-desktop-mute.service", "nixdeck-desktop-lock.service",
+        "nixdeck-desktop-mute.service", "nixdeck-desktop-lock.service", "nixdeck-pair-alice.service",
       ].includes(unit) ? "yes" : undefined;
       assert.equal(authorize(desktopRules, "org.freedesktop.systemd1.manage-units", user,
         { unit, verb }), expected, `${user}: ${verb} ${unit}`);

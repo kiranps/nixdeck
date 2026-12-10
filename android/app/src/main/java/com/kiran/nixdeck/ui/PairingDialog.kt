@@ -53,7 +53,7 @@ fun PairingDialog(
                 if (television) {
                     Text("Keep your TV on. Tap Pair device, then choose Allow on the TV when Nixdeck requests access. This can take up to a minute.", color = DeckMuted)
                 } else {
-                    Text("Enter the six-digit code shown in the Nixdeck terminal on your computer.", color = DeckMuted)
+                    Text("Enter the six-digit code from the notification on your computer. If no notification appears, run nixdeck pair in a computer terminal.", color = DeckMuted)
                     OutlinedTextField(
                         value = state.code,
                         onValueChange = onCodeChange,

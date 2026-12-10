@@ -74,6 +74,29 @@ class DeviceScreensTest {
             .executeShellCommand("input keyevent KEYCODE_WAKEUP").close()
     }
 
+    @Test fun computerPowerActionsShareOneRowAndSendTheirCommandNames() {
+        val sent = mutableListOf<String>()
+        compose.setContent {
+            NixdeckTheme {
+                DeviceDetailScreen(
+                    DeviceUiState(device, paired = true, status = DeviceStatus.Online,
+                        commands = listOf("shutdown", "sleep")),
+                    hasPermission = true, onRefresh = {}, onPair = {}, onRun = { sent.add(it) },
+                    onWake = {}, onRemove = {}, modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
+        compose.onNodeWithTag("device_details_list").performScrollToNode(hasText("Shutdown"))
+        val shutdown = compose.onNodeWithTag("computer_shutdown").fetchSemanticsNode().boundsInRoot
+        val sleep = compose.onNodeWithTag("computer_sleep").fetchSemanticsNode().boundsInRoot
+        assertEquals(shutdown.top, sleep.top)
+        assertEquals(shutdown.width, sleep.width, 1f)
+        assertTrue(shutdown.right < sleep.left)
+        compose.onNodeWithText("Shutdown").performClick()
+        compose.onNodeWithText("Sleep").performClick()
+        assertEquals(listOf("shutdown", "sleep"), sent)
+    }
+
     @Test fun offlineDeviceCanBeRemovedAndPullToRefreshIsAvailable() {
         val refreshes = AtomicInteger()
         val removals = AtomicInteger()
@@ -229,6 +252,7 @@ class DeviceScreensTest {
         override suspend fun discover() = emptyList<Device>()
         override suspend fun check(device: Device, token: String?) = if (device.key == this.device.key)
             DeviceCheck(DeviceStatus.Online, listOf("Lock screen", "Suspend"), battery = battery) else DeviceCheck(DeviceStatus.Offline)
+        override suspend fun requestPairing(device: Device) {}
         override suspend fun pair(device: Device, code: String) = "token"
         override suspend fun run(device: Device, token: String, command: String) = Unit
         override suspend fun revoke(device: Device, token: String) = Unit

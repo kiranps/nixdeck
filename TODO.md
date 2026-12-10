@@ -1,0 +1,3 @@
+- [x] Make Shutdown and Sleep available by default, even without configured commands.
+- [x] Request a Linux desktop pairing-code notification when Pair is clicked on Android.
+- [x] Render Shutdown and Sleep with icons in a full-width, two-column row.

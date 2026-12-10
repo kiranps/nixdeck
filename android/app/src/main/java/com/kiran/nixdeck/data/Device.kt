@@ -67,6 +67,7 @@ interface DeviceRepository {
     suspend fun save(saved: SavedDevices)
     suspend fun discover(): List<Device>
     suspend fun check(device: Device, token: String?): DeviceCheck
+    suspend fun requestPairing(device: Device)
     suspend fun pair(device: Device, code: String): String
     suspend fun run(device: Device, token: String, command: String)
     suspend fun revoke(device: Device, token: String)

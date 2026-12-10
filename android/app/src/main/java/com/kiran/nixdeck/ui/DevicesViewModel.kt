@@ -66,6 +66,7 @@ class DevicesViewModel(private val repository: DeviceRepository) : ViewModel() {
     private var rescanPending = false
     private val removedDuringScan = mutableListOf<Device>()
     private val saveMutex = Mutex()
+    private var pairingRequestJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -175,12 +176,26 @@ class DevicesViewModel(private val repository: DeviceRepository) : ViewModel() {
 
     fun showPairing() {
         val entry = state.value.selectedDevice ?: return
-        if (entry.status != DeviceStatus.Online) return
+        if (entry.status != DeviceStatus.Online || !state.value.hasPermission || state.value.pairing != null) return
+        pairingRequestJob?.cancel()
         mutableState.update { it.copy(pairing = PairingState(entry.device.key)) }
+        if (entry.device.kind == DeviceKind.Computer) pairingRequestJob = viewModelScope.launch {
+            try {
+                repository.requestPairing(entry.device)
+            } catch (error: Exception) {
+                error.rethrowCancellation()
+                mutableState.update { current ->
+                    current.copy(pairing = current.pairing?.takeIf { it.deviceKey == entry.device.key }?.copy(
+                        error = error.message ?: "Could not request a notification. Run nixdeck pair on the computer.",
+                    ) ?: current.pairing)
+                }
+            }
+        }
     }
 
     fun dismissPairing() {
         if (state.value.pairing?.submitting == true) return
+        pairingRequestJob?.cancel()
         mutableState.update { it.copy(pairing = null) }
     }
 

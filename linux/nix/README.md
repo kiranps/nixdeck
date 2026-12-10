@@ -51,21 +51,27 @@ The module installs the CLI, enables `nixdeck.service`, stores pairing state in 
 
 ### Allow power-management commands
 
-Power-off and suspend permissions are enabled by default when Nixdeck is enabled. To expose the commands, add this to a NixOS configuration module:
+Shutdown and Sleep commands and their permissions are available by default when
+Nixdeck is enabled, even with an empty `services.nixdeck.commands`. Android shows
+them as two equal-width buttons with power and moon icons. Add `commands.shutdown`
+or `commands.sleep` to override the corresponding built-in shell command.
 
-```nix
-{ pkgs, ... }: {
-  services.nixdeck = {
-    enable = true;
-    commands = {
-      poweroff = "${pkgs.systemd}/bin/systemctl poweroff";
-      suspend = "${pkgs.systemd}/bin/systemctl suspend";
-    };
-  };
-}
-```
+The allowed-actions list defaults to `[ "power-off" "suspend" ]`; each entry is
+either `"power-off"` or `"suspend"`. Set
+`services.nixdeck.powerManagement.allowedActions = [];` to disable the grants,
+or specify a single entry to restrict them. Buttons remain visible even when
+their action lacks permission. The module enables polkit and appends a rule
+authorizing only the selected actions for the `nixdeck` user, including their
+multiple-session variants. Existing host rules are preserved. Inhibitor overrides
+and unrelated actions receive no grant from this rule. The system service keeps
+its unprivileged user and existing hardening.
 
-The allowed-actions list defaults to `[ "power-off" "suspend" ]`; each entry is either `"power-off"` or `"suspend"`. Set `services.nixdeck.powerManagement.allowedActions = [];` to disable the grants, or specify a single entry to restrict them. When Nixdeck is enabled and the list is nonempty, the module enables polkit and appends a rule authorizing only those actions for the `nixdeck` user, including their multiple-session variants. Existing host rules are preserved. Inhibitor overrides and unrelated actions receive no grant from this rule. Commands remain explicitly configured, and the system service keeps its unprivileged user and existing hardening.
+Selecting **Pair device** in Android requests a code notification on Linux. The
+module installs fixed notification helper units for normal users and grants
+Nixdeck permission to start only those units. Notifications require a logged-in
+user session with a notification daemon. If none is available, use `nixdeck pair`
+in a terminal to obtain the code. Network notification responses contain no code,
+and requests are limited to one every 30 seconds.
 
 Update the host flake's Nixdeck input (`nix flake update nixdeck` when that is the input name), then apply the configuration with `sudo nixos-rebuild switch --flake .#YOUR_HOST`. Run those commands from your host configuration directory.
 

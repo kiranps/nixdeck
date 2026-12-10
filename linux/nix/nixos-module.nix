@@ -12,6 +12,17 @@ let
     mute = "${pkgs.wireplumber}/bin/wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle";
     lock = "${pkgs.systemd}/bin/loginctl lock-session auto";
   };
+  notificationUsers = lib.filterAttrs (_: user: user.isNormalUser) config.users.users;
+  notificationUnits = map (name: "nixdeck-pair-${name}.service") (builtins.attrNames notificationUsers);
+  notificationCommand = pkgs.writeShellScript "nixdeck-request-pairing" ''
+    notified=0
+    ${lib.concatMapStringsSep "\n" (name: ''
+      if ${pkgs.systemd}/bin/systemctl --no-ask-password start nixdeck-pair-${name}.service; then
+        notified=1
+      fi
+    '') (builtins.attrNames notificationUsers)}
+    test "$notified" = 1
+  '';
   desktopUnits = map (name: "nixdeck-desktop-${name}.service") (builtins.attrNames desktopActions);
   cli = pkgs.writeShellScriptBin "nixdeck" ''
     export PATH=${pkgs.systemd}/bin:$PATH
@@ -78,8 +89,7 @@ in
       description = ''
         Power-management actions the nixdeck service user may perform without
         interactive authentication, including when other users are logged in.
-        Inhibitor locks are still respected. This grants permissions only;
-        configure the corresponding commands separately in services.nixdeck.commands.
+        Inhibitor locks are still respected. Shutdown and sleep commands are built in.
         Set to an empty list to disable these permissions.
       '';
     };
@@ -119,12 +129,22 @@ in
     networking.firewall.allowedTCPPorts = lib.optionals cfg.openFirewall [ cfg.port ];
     networking.firewall.allowedUDPPorts = lib.optionals cfg.openFirewall [ 5831 ];
 
-    security.polkit = lib.mkIf (powerActions != [ ] || desktopEnabled) {
+    security.polkit = {
       enable = true;
-      extraConfig = ''
+      extraConfig = lib.optionalString (powerActions != [ ]) ''
         polkit.addRule(function(action, subject) {
           var allowedActions = ${builtins.toJSON powerActions};
           if (subject.user === "nixdeck" && allowedActions.indexOf(action.id) !== -1) {
+            return polkit.Result.YES;
+          }
+        });
+      '' + lib.optionalString (notificationUnits != [ ]) ''
+        polkit.addRule(function(action, subject) {
+          var units = ${builtins.toJSON notificationUnits};
+          if (subject.user === "nixdeck"
+              && action.id === "org.freedesktop.systemd1.manage-units"
+              && action.lookup("verb") === "start"
+              && units.indexOf(action.lookup("unit")) !== -1) {
             return polkit.Result.YES;
           }
         });
@@ -141,7 +161,26 @@ in
       '';
     };
 
-    systemd.services = (lib.optionalAttrs desktopEnabled (lib.mapAttrs' (name: command:
+    systemd.services = (lib.mapAttrs' (name: _: lib.nameValuePair "nixdeck-pair-${name}" {
+      description = "Nixdeck pairing notification for ${name}";
+      path = [ pkgs.libnotify ];
+      environment.NIXDECK_PORT = toString cfg.port;
+      serviceConfig = {
+        Type = "oneshot";
+        User = name;
+        NoNewPrivileges = true;
+        PrivateTmp = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        TimeoutStartSec = 10;
+      };
+      script = ''
+        export XDG_RUNTIME_DIR="/run/user/$(${pkgs.coreutils}/bin/id -u)"
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+        test -S "$XDG_RUNTIME_DIR/bus"
+        exec ${cfg.package}/bin/nixdeck notify-pairing
+      '';
+    }) notificationUsers) // (lib.optionalAttrs desktopEnabled (lib.mapAttrs' (name: command:
       lib.nameValuePair "nixdeck-desktop-${name}" {
         description = "Nixdeck desktop action: ${name}";
         serviceConfig = {
@@ -161,6 +200,7 @@ in
       }
     ) desktopActions)) // { nixdeck = {
       description = "Nixdeck local network service";
+      path = [ pkgs.systemd ];
       wantedBy = [ "multi-user.target" ];
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ];
@@ -181,6 +221,7 @@ in
         ReadWritePaths = [ "/var/lib/nixdeck" ];
       };
       environment = {
+        NIXDECK_PAIR_NOTIFY_COMMAND = toString notificationCommand;
         NIXDECK_NAME = cfg.name;
         NIXDECK_PORT = toString cfg.port;
         NIXDECK_COMMANDS_FILE = "/etc/nixdeck/commands.json";

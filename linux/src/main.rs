@@ -3,7 +3,7 @@ mod battery;
 use serde::Deserialize;
 use serde::Serialize;
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     env,
     fs::{self, File},
     io::Read,
@@ -52,6 +52,7 @@ struct AppState {
     tokens: Mutex<HashSet<String>>,
     tokens_path: PathBuf,
     commands_path: PathBuf,
+    last_pair_notification: Mutex<Option<Instant>>,
 }
 
 #[derive(Serialize)]
@@ -80,6 +81,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Some(_) => return Err("usage: nixdeck logs [-f]".into()),
             };
             show_service_logs(follow)
+        }
+        Some("notify-pairing") => {
+            let body = local_get(configured_service_port()?, "/pairing-code").await?;
+            let response: PairResponse = serde_json::from_str(&body)?;
+            show_pair_notification(&response.token)?;
+            Ok(())
         }
         Some("pair") => {
             let port = configured_service_port()?;
@@ -164,6 +171,7 @@ async fn run_service() -> Result<(), Box<dyn std::error::Error>> {
         tokens: Mutex::new(tokens),
         tokens_path,
         commands_path,
+        last_pair_notification: Mutex::new(None),
     });
 
     let listener = match TcpListener::bind(("0.0.0.0", service_port)).await {
@@ -218,6 +226,38 @@ async fn run_service() -> Result<(), Box<dyn std::error::Error>> {
             eprintln!("Discovery announcement failed: {error}");
         }
     }
+}
+
+fn load_commands(
+    path: &std::path::Path,
+) -> Result<BTreeMap<String, String>, Box<dyn std::error::Error + Send + Sync>> {
+    let mut commands: BTreeMap<String, String> = match fs::read_to_string(path) {
+        Ok(config) => serde_json::from_str(&config)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+        Err(error) => return Err(error.into()),
+    };
+    commands
+        .entry("shutdown".into())
+        .or_insert_with(|| "systemctl --no-ask-password poweroff".into());
+    commands
+        .entry("sleep".into())
+        .or_insert_with(|| "systemctl --no-ask-password suspend".into());
+    Ok(commands)
+}
+
+fn show_pair_notification(code: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let status = Command::new("notify-send")
+        .args([
+            "--app-name=Nixdeck",
+            "--expire-time=60000",
+            "Nixdeck pairing code",
+            &format!("Enter {code} in the Nixdeck Android app to pair this computer."),
+        ])
+        .status()?;
+    if !status.success() {
+        return Err("notify-send failed; check the desktop notification service".into());
+    }
+    Ok(())
 }
 
 fn mac_address() -> String {
@@ -410,6 +450,33 @@ async fn handle_client(
             )
             .await?;
         }
+        ("POST", "/pairing-request") => {
+            let mut last = state.last_pair_notification.lock().await;
+            if last.is_some_and(|last| last.elapsed() < Duration::from_secs(30)) {
+                respond(&mut stream, 429, "Too Many Requests",
+                    "{\"error\":\"Pairing was already requested. Check the computer notification or wait 30 seconds.\"}").await?;
+                return Ok(());
+            }
+            *last = Some(Instant::now());
+            drop(last);
+            let code = state.pair_code.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                if let Ok(command) = env::var("NIXDECK_PAIR_NOTIFY_COMMAND") {
+                    run_command_blocking(&command)
+                        .map_err(|_| "notification helper failed".to_string())
+                } else {
+                    show_pair_notification(&code).map_err(|error| error.to_string())
+                }
+            })
+            .await?;
+            if let Err(error) = result {
+                eprintln!("Pairing notification failed: {error}");
+                respond(&mut stream, 503, "Service Unavailable",
+                    "{\"error\":\"Could not show a desktop notification. Run nixdeck pair on the computer to get the code.\"}").await?;
+            } else {
+                respond(&mut stream, 204, "No Content", "").await?;
+            }
+        }
         ("POST", "/pair") => {
             let pair: PairRequest = match serde_json::from_slice(body) {
                 Ok(pair) => pair,
@@ -464,21 +531,19 @@ async fn handle_client(
                 .await?;
                 return Ok(());
             }
-            let config = fs::read_to_string(&state.commands_path).unwrap_or_else(|_| "{}".into());
-            let commands: std::collections::BTreeMap<String, String> =
-                match serde_json::from_str(&config) {
-                    Ok(commands) => commands,
-                    Err(_) => {
-                        respond(
-                            &mut stream,
-                            500,
-                            "Internal Server Error",
-                            "{\"error\":\"invalid commands.json\"}",
-                        )
-                        .await?;
-                        return Ok(());
-                    }
-                };
+            let commands = match load_commands(&state.commands_path) {
+                Ok(commands) => commands,
+                Err(_) => {
+                    respond(
+                        &mut stream,
+                        500,
+                        "Internal Server Error",
+                        "{\"error\":\"invalid commands.json\"}",
+                    )
+                    .await?;
+                    return Ok(());
+                }
+            };
             let body = serde_json::to_string(&CommandsResponse {
                 commands: commands.into_keys().collect(),
                 battery: battery::read_battery(std::path::Path::new("/sys/class/power_supply")),
@@ -544,21 +609,19 @@ async fn handle_client(
                     return Ok(());
                 }
             };
-            let config = fs::read_to_string(&state.commands_path).unwrap_or_else(|_| "{}".into());
-            let commands: std::collections::BTreeMap<String, String> =
-                match serde_json::from_str(&config) {
-                    Ok(commands) => commands,
-                    Err(_) => {
-                        respond(
-                            &mut stream,
-                            500,
-                            "Internal Server Error",
-                            "{\"error\":\"invalid commands.json\"}",
-                        )
-                        .await?;
-                        return Ok(());
-                    }
-                };
+            let commands = match load_commands(&state.commands_path) {
+                Ok(commands) => commands,
+                Err(_) => {
+                    respond(
+                        &mut stream,
+                        500,
+                        "Internal Server Error",
+                        "{\"error\":\"invalid commands.json\"}",
+                    )
+                    .await?;
+                    return Ok(());
+                }
+            };
             let Some(command) = commands.get(&run.name) else {
                 respond(
                     &mut stream,
@@ -685,6 +748,25 @@ mod command_tests {
             std::io::ErrorKind::InvalidData
         );
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn commands_include_defaults_and_preserve_custom_overrides() {
+        let path = env::temp_dir().join(format!("nixdeck-commands-{}", random_token().unwrap()));
+        let defaults = load_commands(&path).unwrap();
+        assert_eq!(defaults.len(), 2);
+        assert!(defaults["shutdown"].ends_with("poweroff"));
+        assert!(defaults["sleep"].ends_with("suspend"));
+        fs::write(&path, r#"{"sleep":"custom-sleep","date":"date"}"#).unwrap();
+        let commands = load_commands(&path).unwrap();
+        assert_eq!(commands["sleep"], "custom-sleep");
+        assert_eq!(commands["date"], "date");
+        assert!(commands.contains_key("shutdown"));
+        fs::write(&path, "{}").unwrap();
+        assert_eq!(load_commands(&path).unwrap(), defaults);
+        fs::write(&path, "invalid JSON").unwrap();
+        assert!(load_commands(&path).is_err());
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

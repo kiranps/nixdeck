@@ -38,6 +38,13 @@ object DeckIcons {
         moveTo(6f, 5f); curveTo(1f, 9f, 2f, 18f, 8f, 21f)
         curveTo(18f, 25f, 27f, 12f, 18f, 5f)
     }
+    val Sleep = icon("Sleep") {
+        moveTo(20f, 15f)
+        curveTo(13f, 18f, 6f, 11f, 9f, 4f)
+        curveTo(2f, 6f, 1f, 15f, 7f, 20f)
+        curveTo(12f, 24f, 19f, 21f, 20f, 15f)
+        close()
+    }
     val Bolt = icon("Wake device") {
         moveTo(14f, 2f); lineTo(4f, 14f); lineTo(11f, 14f)
         lineTo(10f, 22f); lineTo(20f, 10f); lineTo(13f, 10f); close()
