@@ -6,10 +6,22 @@ data class Device(
     val address: String,
     val port: Int = 5832,
     val macAddress: String = "unknown",
+    val deviceId: String = "",
 ) {
     val key: String
-        get() = macAddress.takeIf { it.isNotBlank() && it != "unknown" }
+        get() = deviceId.takeIf { it.isNotBlank() }?.let { "id:$it" }
+            ?: macAddress.takeIf { canWake }?.lowercase()
             ?: hostname.ifBlank { address }
+
+    /** Stable service IDs take precedence; older saved entries migrate on discovery. */
+    fun matches(other: Device): Boolean {
+        if (deviceId.isNotBlank() && other.deviceId.isNotBlank()) return deviceId == other.deviceId
+        return key == other.key || endpoint == other.endpoint ||
+            (canWake && other.canWake && macAddress.equals(other.macAddress, ignoreCase = true)) ||
+            ((deviceId.isNotBlank() || other.deviceId.isNotBlank()) &&
+                hostname.isNotBlank() && hostname == other.hostname) ||
+            ((!canWake || !other.canWake) && hostname.isNotBlank() && hostname == other.hostname)
+    }
 
     val canWake: Boolean
         get() = macAddress.matches(Regex("(?i)^(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$"))

@@ -35,6 +35,7 @@ class AndroidDeviceRepository(private val preferences: SharedPreferences) : Devi
                     address = item.getString("address"),
                     port = item.optInt("port", 5832),
                     macAddress = item.optString("mac_address", "unknown"),
+                    deviceId = item.optString("device_id", ""),
                 )
             }.getOrNull()
         }.toList()
@@ -52,7 +53,8 @@ class AndroidDeviceRepository(private val preferences: SharedPreferences) : Devi
                 .put("hostname", device.hostname)
                 .put("address", device.address)
                 .put("port", device.port)
-                .put("mac_address", device.macAddress))
+                .put("mac_address", device.macAddress)
+                .put("device_id", device.deviceId))
         }
         preferences.edit {
             preferences.all.keys.filter { it != "known_devices" && it !in saved.tokens }
@@ -221,6 +223,7 @@ private suspend fun discoverMachines(): List<Device> {
                     address = address,
                     port = json.optInt("port", 5832),
                     macAddress = json.optString("mac_address", "unknown"),
+                    deviceId = json.optString("device_id", ""),
                 )
                 found[machine.key] = machine
             } catch (_: Exception) {

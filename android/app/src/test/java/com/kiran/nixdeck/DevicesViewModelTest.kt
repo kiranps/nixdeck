@@ -119,6 +119,141 @@ class DevicesViewModelTest {
         assertEquals(moved.address, repository.checkAddresses.last())
     }
 
+    @Test fun changedMacAtSameEndpointReplacesSavedDeviceAndKeepsSelectionAndPairing() = runTest {
+        val repository = FakeRepository(SavedDevices(listOf(device), mapOf(device.address to "token")))
+        val model = model(repository)
+        model.setPermission(true)
+        advanceUntilIdle()
+        model.openDevice(device.key)
+        val rediscovered = device.copy(macAddress = "11:22:33:44:55:66")
+        repository.discovery = { listOf(rediscovered) }
+        model.scan()
+        advanceUntilIdle()
+
+        assertEquals(rediscovered, model.state.value.devices.single().device)
+        assertEquals(rediscovered.key, model.state.value.selectedKey)
+        assertTrue(model.state.value.selectedDevice!!.paired)
+        assertEquals(listOf(rediscovered), repository.saved.devices)
+        assertEquals(mapOf(device.address to "token"), repository.saved.tokens)
+    }
+
+    @Test fun learningMacAtNewAddressMergesLegacyDeviceAndMigratesPairing() = runTest {
+        val legacy = device.copy(macAddress = "unknown")
+        val moved = device.copy(address = "192.168.1.90")
+        val repository = FakeRepository(SavedDevices(listOf(legacy), mapOf(legacy.address to "token")))
+        repository.discovery = { listOf(moved) }
+        val model = model(repository)
+        model.setPermission(true)
+        advanceUntilIdle()
+
+        assertEquals(moved, model.state.value.devices.single().device)
+        assertTrue(model.state.value.devices.single().paired)
+        assertEquals(mapOf(moved.address to "token"), repository.saved.tokens)
+        assertEquals("token", repository.checkTokens.last())
+    }
+
+    @Test fun savedDuplicatesAreMergedBeforeScanningAndRemainMergedAfterRestart() = runTest {
+        val legacy = device.copy(address = "192.168.1.20", macAddress = "unknown")
+        val repository = FakeRepository(SavedDevices(listOf(legacy, device), mapOf(device.address to "token")))
+        val model = model(repository)
+        advanceUntilIdle()
+
+        assertEquals(device, model.state.value.devices.single().device)
+        assertTrue(model.state.value.devices.single().paired)
+        assertEquals(listOf(device), repository.saved.devices)
+        val restarted = model(repository)
+        advanceUntilIdle()
+        assertEquals(device, restarted.state.value.devices.single().device)
+        assertTrue(restarted.state.value.devices.single().paired)
+    }
+
+    @Test fun discoveryWithoutMacPreservesKnownMacAndWakeSupport() = runTest {
+        val repository = FakeRepository(SavedDevices(listOf(device)))
+        repository.discovery = { listOf(device.copy(macAddress = "unknown")) }
+        val model = model(repository)
+        model.setPermission(true)
+        advanceUntilIdle()
+
+        assertEquals(device, model.state.value.devices.single().device)
+        assertTrue(model.state.value.devices.single().device.canWake)
+    }
+
+    @Test fun repeatedAnnouncementsMergeButDistinctMachinesKeepSeparateRows() = runTest {
+        val other = device.copy(address = "192.168.1.90", macAddress = "11:22:33:44:55:66")
+        val repository = FakeRepository(SavedDevices())
+        repository.discovery = { listOf(
+            device.copy(macAddress = "unknown"), device,
+            device.copy(macAddress = device.macAddress.lowercase()), other,
+        ) }
+        val model = model(repository)
+        model.setPermission(true)
+        advanceUntilIdle()
+
+        assertEquals(setOf(device.key, other.key), model.state.value.devices.map { it.device.key }.toSet())
+        assertEquals(2, model.state.value.devices.size)
+        assertEquals(2, repository.saved.devices.size)
+    }
+
+    @Test fun removedDeviceCannotReturnWithDifferentMacDuringScan() = runTest {
+        val discovery = CompletableDeferred<List<Device>>()
+        val repository = FakeRepository(SavedDevices(listOf(device)))
+        repository.discovery = { discovery.await() }
+        val model = model(repository)
+        model.setPermission(true)
+        runCurrent()
+        model.openDevice(device.key)
+        model.removeDevice()
+        discovery.complete(listOf(device.copy(macAddress = "11:22:33:44:55:66")))
+        advanceUntilIdle()
+
+        assertTrue(model.state.value.devices.isEmpty())
+        assertTrue(repository.saved.devices.isEmpty())
+    }
+
+    @Test fun networkChangesAndRestartsKeepOnePairedDevice() = runTest {
+        val original = device.copy(deviceId = "persistent-installation")
+        val repository = FakeRepository(SavedDevices(listOf(original), mapOf(original.address to "token")))
+        val model = model(repository)
+        model.setPermission(true)
+        advanceUntilIdle()
+        model.openDevice(original.key)
+
+        val moved = original.copy(address = "10.20.30.40", macAddress = "11:22:33:44:55:66", hostname = "renamed")
+        repository.discovery = { listOf(moved) }
+        model.scan()
+        advanceUntilIdle()
+
+        assertEquals(moved, model.state.value.devices.single().device)
+        assertEquals(moved, model.state.value.selectedDevice?.device)
+        assertTrue(model.state.value.selectedDevice!!.paired)
+        assertEquals(mapOf(moved.address to "token"), repository.saved.tokens)
+        assertEquals(moved.address, repository.checkAddresses.last())
+        assertEquals("token", repository.checkTokens.last())
+
+        val restarted = model(repository)
+        restarted.setPermission(true)
+        repository.discovery = { listOf(original) }
+        advanceUntilIdle()
+        assertEquals(original, restarted.state.value.devices.single().device)
+        assertTrue(restarted.state.value.devices.single().paired)
+        assertEquals(mapOf(original.address to "token"), repository.saved.tokens)
+    }
+
+    @Test fun legacyDuplicatesMigrateToStableIdAfterNetworkAndMacChange() = runTest {
+        val duplicate = device.copy(address = "192.168.1.90", macAddress = "11:22:33:44:55:66")
+        val moved = device.copy(address = "10.0.0.42", macAddress = "22:33:44:55:66:77", deviceId = "persistent-installation")
+        val repository = FakeRepository(SavedDevices(listOf(device, duplicate), mapOf(device.address to "token")))
+        repository.discovery = { listOf(moved) }
+        val model = model(repository)
+        model.setPermission(true)
+        advanceUntilIdle()
+
+        assertEquals(moved, model.state.value.devices.single().device)
+        assertTrue(model.state.value.devices.single().paired)
+        assertEquals(listOf(moved), repository.saved.devices)
+        assertEquals(mapOf(moved.address to "token"), repository.saved.tokens)
+    }
+
     @Test fun pairingSuccessIsPreservedWhenCommandFetchFails() = runTest {
         val repository = FakeRepository(SavedDevices(listOf(device)))
         val model = model(repository)

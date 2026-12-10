@@ -55,7 +55,7 @@ class DevicesViewModel(private val repository: DeviceRepository) : ViewModel() {
     private val refreshJobs = mutableMapOf<String, Job>()
     private val refreshVersions = mutableMapOf<String, Long>()
     private var nextRefreshVersion = 0L
-    private val removedDuringScan = mutableSetOf<String>()
+    private val removedDuringScan = mutableListOf<Device>()
     private val saveMutex = Mutex()
 
     init {
@@ -63,13 +63,10 @@ class DevicesViewModel(private val repository: DeviceRepository) : ViewModel() {
             try {
                 val saved = repository.load()
                 tokens.putAll(saved.tokens)
-                mutableState.update { current ->
-                    current.copy(
-                        loading = false,
-                        devices = saved.devices.distinctBy { it.key }.sortedBy { it.name.lowercase() }
-                            .map { DeviceUiState(it, paired = it.address in tokens) },
-                    )
-                }
+                // Prefer the paired record when older app versions saved duplicate identities.
+                saved.devices.sortedBy { it.address in tokens }.forEach(::mergeDevice)
+                mutableState.update { it.copy(loading = false) }
+                persist()
                 if (state.value.hasPermission) scan()
             } catch (error: Exception) {
                 error.rethrowCancellation()
@@ -93,23 +90,8 @@ class DevicesViewModel(private val repository: DeviceRepository) : ViewModel() {
                 // Check saved devices while listening for broadcasts, so paired devices respond quickly.
                 state.value.devices.forEach { refresh(it.device.key) }
                 val discovered = repository.discover()
-                discovered.filterNot { it.key in removedDuringScan }.forEach { device ->
-                    val previous = state.value.devices.find { it.device.key == device.key }
-                    if (previous != null && previous.device.address != device.address) {
-                        refreshJobs.remove(device.key)?.cancel()
-                        tokens.remove(previous.device.address)?.let { tokens[device.address] = it }
-                    }
-                    mutableState.update { current ->
-                        val entry = (previous ?: DeviceUiState(device)).copy(
-                            device = device,
-                            paired = device.address in tokens,
-                            status = DeviceStatus.Online,
-                            refreshing = refreshJobs[device.key]?.isActive == true,
-                        )
-                        current.copy(devices = (current.devices.filterNot { it.device.key == device.key } + entry)
-                            .sortedBy { it.device.name.lowercase() })
-                    }
-                }
+                discovered.filterNot { device -> removedDuringScan.any { it.matches(device) } }
+                    .forEach { mergeDevice(it, discovered = true) }
                 persist()
                 state.value.devices.mapNotNull { refresh(it.device.key) }.forEach { it.join() }
             } catch (error: Exception) {
@@ -244,7 +226,7 @@ class DevicesViewModel(private val repository: DeviceRepository) : ViewModel() {
         val entry = state.value.selectedDevice ?: return
         val key = entry.device.key
         val token = tokens.remove(entry.device.address)
-        removedDuringScan.add(key)
+        removedDuringScan.add(entry.device)
         refreshVersions.remove(key)
         refreshJobs.remove(key)?.cancel()
         mutableState.update { current -> current.copy(
@@ -265,6 +247,44 @@ class DevicesViewModel(private val repository: DeviceRepository) : ViewModel() {
     }
 
     fun dismissMessage() { mutableState.update { it.copy(message = null) } }
+
+    private fun mergeDevice(device: Device, discovered: Boolean = false) {
+        val matches = state.value.devices.filter { it.device.matches(device) }
+        val previous = matches.find { it.paired } ?: matches.firstOrNull()
+        // Keep known MAC metadata if a later announcement omits it.
+        val withMac = if (!device.canWake && previous?.device?.canWake == true) {
+            device.copy(macAddress = previous.device.macAddress)
+        } else device
+        val merged = if (withMac.deviceId.isBlank() && previous != null) {
+            withMac.copy(deviceId = previous.device.deviceId)
+        } else withMac
+        val oldKeys = matches.map { it.device.key }.toSet()
+        val token = tokens[device.address] ?: matches.firstNotNullOfOrNull { tokens[it.device.address] }
+        matches.forEach { entry ->
+            if (entry.device.key != merged.key || entry.device.address != merged.address) {
+                refreshVersions.remove(entry.device.key)
+                refreshJobs.remove(entry.device.key)?.cancel()
+            }
+            if (entry.device.address != merged.address) tokens.remove(entry.device.address)
+        }
+        if (token != null) tokens[merged.address] = token
+        mutableState.update { current ->
+            val entry = (previous ?: DeviceUiState(merged)).copy(
+                device = merged,
+                paired = token != null,
+                status = if (discovered) DeviceStatus.Online else previous?.status ?: DeviceStatus.Unknown,
+                refreshing = refreshJobs[merged.key]?.isActive == true,
+            )
+            current.copy(
+                devices = (current.devices.filterNot { it.device.key in oldKeys } + entry)
+                    .sortedBy { it.device.name.lowercase() },
+                selectedKey = if (current.selectedKey in oldKeys) merged.key else current.selectedKey,
+                pairing = current.pairing?.let {
+                    if (it.deviceKey in oldKeys) it.copy(deviceKey = merged.key) else it
+                },
+            )
+        }
+    }
 
     private fun updateDevice(key: String, transform: (DeviceUiState) -> DeviceUiState) {
         mutableState.update { current -> current.copy(

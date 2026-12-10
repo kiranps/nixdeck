@@ -57,6 +57,7 @@ struct Announcement<'a> {
     hostname: String,
     port: u16,
     mac_address: String,
+    device_id: String,
 }
 
 #[tokio::main]
@@ -198,6 +199,7 @@ async fn run_service() -> Result<(), Box<dyn std::error::Error>> {
         hostname,
         port: service_port,
         mac_address: mac_address(),
+        device_id: load_device_id(&state.tokens_path.with_extension("device-id"))?,
     })?;
 
     let socket = UdpSocket::bind(("0.0.0.0", 0)).await?;
@@ -302,6 +304,28 @@ fn load_tokens(path: &PathBuf) -> HashSet<String> {
         .ok()
         .and_then(|json| serde_json::from_str(&json).ok())
         .unwrap_or_default()
+}
+
+// Keep identity beside pairing state so it survives restarts and interface changes.
+fn load_device_id(path: &std::path::Path) -> Result<String, std::io::Error> {
+    match fs::read_to_string(path) {
+        Ok(id) => {
+            let id = id.trim();
+            if id.len() != 64 || !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "invalid saved Nixdeck device ID",
+                ));
+            }
+            Ok(id.to_owned())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let id = random_token()?;
+            fs::write(path, &id)?;
+            Ok(id)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 async fn handle_client(
@@ -638,6 +662,25 @@ fn run_command_blocking(command: &str) -> Result<(), CommandError> {
 #[cfg(test)]
 mod command_tests {
     use super::*;
+
+    #[test]
+    fn device_identity_survives_restarts_and_is_unique_per_installation() {
+        let directory =
+            env::temp_dir().join(format!("nixdeck-identity-{}", random_token().unwrap()));
+        fs::create_dir(&directory).unwrap();
+        let first = directory.join("first.device-id");
+        let second = directory.join("second.device-id");
+        let id = load_device_id(&first).unwrap();
+        assert_eq!(id, load_device_id(&first).unwrap());
+        assert_ne!(id, load_device_id(&second).unwrap());
+        // Corrupt state must not silently assign a new identity and create duplicates.
+        fs::write(&first, "invalid").unwrap();
+        assert_eq!(
+            load_device_id(&first).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
 
     #[test]
     fn successful_command_succeeds() {

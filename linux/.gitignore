@@ -1,3 +1,4 @@
 /target/
 /paired_devices.json
+/paired_devices.device-id
 __pycache__/

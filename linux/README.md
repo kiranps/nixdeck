@@ -138,6 +138,14 @@ NIXDECK_PORT=5833 nixdeck pair
 
 For a manually launched service, paired-device tokens are stored in `paired_devices.json` in its working directory. The NixOS module stores them in `/var/lib/nixdeck/paired_devices.json`.
 
+The service also saves a persistent random device ID beside that file as
+`paired_devices.device-id` and includes it in discovery announcements. Keep this
+file across restarts and upgrades: Android uses it to recognize the same computer
+after IP, network, hostname, or active interface changes. Each computer should
+have its own ID; do not copy this file to another computer. Updating both the
+service and Android app enables this identity matching. Older saved Android
+entries migrate by matching the MAC, endpoint, or hostname on first discovery.
+
 For a manually launched service, commands can be configured as a JSON object in `commands.json`, where each key is the display name and each value is the command text:
 
 ```json
