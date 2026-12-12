@@ -17,7 +17,7 @@ Paired phones can run all commands configured on Linux as the Linux service user
 On NixOS, setting `services.nixdeck.desktopControls.user` to the desktop login
 adds `volume_up`, `volume_down`, `mute`, and `lock` buttons through the existing
 command list. Refresh the device after applying the host configuration. See
-[desktop control setup](../linux/README.md#volume-mute-and-screen-lock) for
+[desktop control setup](../server/README.md#volume-mute-and-screen-lock) for
 requirements and permissions.
 
 ## Samsung Tizen TVs

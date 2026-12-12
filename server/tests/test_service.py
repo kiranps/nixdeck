@@ -1,4 +1,4 @@
-"""HTTP regression checks; run after `cargo build --locked` from linux/."""
+"""HTTP regression checks; run after `cargo build --locked` from server/."""
 import http.client
 import json
 import os

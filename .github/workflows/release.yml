@@ -27,10 +27,10 @@ jobs:
         with:
           tool: cross
       - name: Build release binary
-        working-directory: linux
+        working-directory: server
         run: cross build --locked --release --target "${{ matrix.target }}"
       - name: Package artifact
-        working-directory: linux
+        working-directory: server
         env:
           TARGET: ${{ matrix.target }}
           VERSION: ${{ github.ref_name }}
@@ -43,7 +43,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.target }}
-          path: linux/release/nixdeck-*.tar.gz*
+          path: server/release/nixdeck-*.tar.gz*
           if-no-files-found: error
 
   publish:

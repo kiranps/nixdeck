@@ -79,11 +79,11 @@ case "$7" in
         self.command("git", "init", "-b", "main", str(self.repo), cwd=self.root)
         self.git("config", "user.name", "Release Test")
         self.git("config", "user.email", "release-test@example.invalid")
-        linux = self.repo / "linux"
-        (linux / "nix").mkdir(parents=True)
-        shutil.copyfile(MAKEFILE, linux / "Makefile")
-        (linux / "Cargo.toml").write_text('[package]\nversion = "1.2.3"\n')
-        self.hashes = linux / "nix/release-hashes.nix"
+        server = self.repo / "server"
+        (server / "nix").mkdir(parents=True)
+        shutil.copyfile(MAKEFILE, server / "Makefile")
+        (server / "Cargo.toml").write_text('[package]\nversion = "1.2.3"\n')
+        self.hashes = server / "nix/release-hashes.nix"
         self.hashes.write_text(hashes)
         (self.repo / "unrelated.txt").write_text("original\n")
         self.git("add", ".")
@@ -94,7 +94,7 @@ case "$7" in
         self.original_head = self.git("rev-parse", "HEAD")
 
     def run_target(self, success=True):
-        result = self.command("make", "update-release-hashes", cwd=self.repo / "linux", check=False)
+        result = self.command("make", "update-release-hashes", cwd=self.repo / "server", check=False)
         output = result.stdout + result.stderr
         if success:
             self.assertEqual(result.returncode, 0, output)
@@ -111,7 +111,7 @@ case "$7" in
         self.git("add", "unrelated.txt")
         self.run_target()
         self.assertEqual(self.hashes.read_text(), EXPECTED)
-        self.assertEqual(self.git("show", "--pretty=", "--name-only", "HEAD"), "linux/nix/release-hashes.nix")
+        self.assertEqual(self.git("show", "--pretty=", "--name-only", "HEAD"), "server/nix/release-hashes.nix")
         self.assertEqual(self.git("log", "-1", "--format=%s"), f"build(nix): update release hashes for {TAG}")
         self.assertEqual(self.git("diff", "--cached", "--name-only"), "unrelated.txt")
         self.assertEqual(self.git("show", "HEAD:unrelated.txt"), "original")
