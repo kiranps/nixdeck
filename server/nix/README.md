@@ -42,10 +42,16 @@ services.nixdeck = {
   openFirewall = true;
   commands = {
     show_date = "date";
-    list_home = "ls -la ~";
+    list_home = ''
+      set -e
+      cd "$HOME"
+      ls -la
+    '';
   };
 };
 ```
+
+Each key in `commands` is the name shown in the app. Each value is a script run by `/bin/sh`. Use Nix `''…''` strings for multi-line scripts.
 
 The module installs the CLI, enables `nixdeck.service`, stores pairing state in `/var/lib/nixdeck`, and generates `/etc/nixdeck/commands.json`. `openFirewall` defaults to `false`; when enabled, it opens UDP discovery port `5831` and TCP port `services.nixdeck.port` (default `5832`). The CLI provides `start`, `stop`, `restart`, `status`, `run`, `logs`, `logs -f`, and `pair`; see [the Linux README](../README.md) for details.
 

@@ -1,5 +1,5 @@
 {
     "show_date": "date",
-    "list_home": "ls -la ~",
+    "list_home": "set -e\ncd \"$HOME\"\nls -la",
     "suspend": "systemctl suspend"
 }

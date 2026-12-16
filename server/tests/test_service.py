@@ -72,10 +72,26 @@ class ServiceTest(unittest.TestCase):
         status, response = self.request("GET", "/commands", token=token)
         self.assertEqual(200, status)
         self.assertEqual(["shutdown", "sleep"], json.loads(response)["commands"])
-        # Override power actions with harmless commands before exercising /run.
-        (self.root / "commands.json").write_text(json.dumps({"sleep": "touch slept"}))
+        # Override sleep with a harmless command before exercising /run.
+        scripts = {
+            "sleep": "touch slept",
+            "write_report": (
+                "set -e\n"
+                "report=report.txt\n"
+                "cat > \"$report\" <<'EOF'\n"
+                "first line\n"
+                "second line\n"
+                "EOF\n"
+            ),
+        }
+        (self.root / "commands.json").write_text(json.dumps(scripts))
+        status, response = self.request("GET", "/commands", token=token)
+        self.assertEqual(200, status)
+        self.assertEqual(["shutdown", "sleep", "write_report"], json.loads(response)["commands"])
         self.assertEqual(204, self.request("POST", "/run", {"name": "sleep"}, token)[0])
         self.assertTrue((self.root / "slept").exists())
+        self.assertEqual(204, self.request("POST", "/run", {"name": "write_report"}, token)[0])
+        self.assertEqual("first line\nsecond line\n", (self.root / "report.txt").read_text())
         self.assertEqual(404, self.request("POST", "/run", {"name": "unknown"}, token)[0])
         (self.root / "commands.json").write_text("invalid")
         self.assertEqual(500, self.request("GET", "/commands", token=token)[0])

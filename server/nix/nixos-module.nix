@@ -59,9 +59,16 @@ in
       default = { };
       example = {
         show_date = "date";
-        list_service_data = "ls -la /var/lib/nixdeck";
+        list_service_data = ''
+          set -e
+          cd /var/lib/nixdeck
+          ls -la
+        '';
       };
-      description = "Allowlisted shell commands that paired phones may run.";
+      description = ''
+        Command names mapped to shell scripts that paired phones may run.
+        Each value is passed to /bin/sh and can span multiple lines.
+      '';
     };
 
     openFirewall = lib.mkOption {

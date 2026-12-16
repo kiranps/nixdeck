@@ -57,7 +57,11 @@ Add Nixdeck as a flake input and import its NixOS module:
             openFirewall = true;
             commands = {
               show_date = "date";
-              list_home = "ls -la ~";
+              list_home = ''
+                set -e
+                cd "$HOME"
+                ls -la
+              '';
             };
           };
         })
@@ -67,7 +71,7 @@ Add Nixdeck as a flake input and import its NixOS module:
 }
 ```
 
-The module installs the `nixdeck` CLI, enables a system-wide service running as an unprivileged `nixdeck` user, stores paired-device tokens under `/var/lib/nixdeck`, and generates `/etc/nixdeck/commands.json` from the configured commands. Firewall access is opt-in; enabling `openFirewall` opens UDP discovery port `5831` and the configured TCP service port. Commands are shell commands, so only list actions you trust the paired phones to run.
+The module installs the `nixdeck` CLI, enables a system-wide service running as an unprivileged `nixdeck` user, stores paired-device tokens under `/var/lib/nixdeck`, and generates `/etc/nixdeck/commands.json` from the configured commands. Firewall access is opt-in. Enabling `openFirewall` opens UDP discovery port `5831` and the configured TCP service port. Each key in `commands` is a command name. Use a Nix `''…''` string for a multi-line shell script.
 
 The Nix package fetches a versioned musl release archive for x86_64 or ARM64 Linux. Before installing a published release, replace the `lib.fakeHash` placeholders in `nix/release-hashes.nix` with the SRI hashes of its release archives.
 
@@ -159,16 +163,16 @@ have its own ID; do not copy this file to another computer. Updating both the
 service and Android app enables this identity matching. Older saved Android
 entries migrate by matching the MAC, endpoint, or hostname on first discovery.
 
-For a manually launched service, commands can be configured as a JSON object in `commands.json`, where each key is the display name and each value is the command text:
+For a manually launched service, use a JSON object in `commands.json`. Each key is the command name shown in the app. Each value is a shell script string. Use `\n` for line breaks in JSON.
 
 ```json
 {
   "show_date": "date",
-  "list_home": "ls -la ~"
+  "list_home": "set -e\ncd \"$HOME\"\nls -la"
 }
 ```
 
-Tapping a command name in the app sends that name to Linux. The service looks up its value in `commands.json` and runs it with `/bin/sh` as the Linux service user, with a 30-second timeout. Use `nixdeck logs` to view command stdout and stderr or `nixdeck logs -f` to follow them. With `nixdeck run`, command output appears in the current terminal. Override the paths with `NIXDECK_COMMANDS_FILE` and `NIXDECK_TOKENS_FILE` if needed.
+Tapping a command name in the app runs its entire script in one `/bin/sh` process as the Linux service user, with a 30-second timeout. Single-line strings such as `"date"` also work. Use `nixdeck logs` to view script stdout and stderr or `nixdeck logs -f` to follow them. With `nixdeck run`, script output appears in the current terminal. Override the paths with `NIXDECK_COMMANDS_FILE` and `NIXDECK_TOKENS_FILE` if needed.
 
 Use **Unpair** in Android to revoke that phone's token on Linux and remove the saved token from the phone. Paired phones can run the built-in power actions and every command in this file with the Linux service user's permissions. Pairing and command traffic currently uses plain HTTP on the local network, so use the service only on a trusted Wi-Fi network and include only commands you are willing to run from the phone.
 
@@ -197,5 +201,5 @@ updating only Android cannot add battery data to an older service.
 Run `cargo test --locked` for unit checks. After `cargo build --locked`, run
 `python3 -m unittest discover -s tests -p test_service.py` for HTTP checks of
 pairing notifications, rate limiting, authentication, default power commands,
-and custom overrides. The HTTP test uses harmless replacements for power actions
+custom overrides, and multi-line scripts. The HTTP test uses harmless replacements for power actions
 and a temporary notification helper; it never shuts down or suspends the host.
