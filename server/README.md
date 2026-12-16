@@ -163,7 +163,13 @@ have its own ID; do not copy this file to another computer. Updating both the
 service and Android app enables this identity matching. Older saved Android
 entries migrate by matching the MAC, endpoint, or hostname on first discovery.
 
-For a manually launched service, use a JSON object in `commands.json`. Each key is the command name shown in the app. Each value is a shell script string. Use `\n` for line breaks in JSON.
+Use **Remove device** in Android to remove a saved computer and its pairing token from the phone. When the computer is online, the app also attempts to revoke the token on Linux. Pairing and command traffic uses plain HTTP on the local network, so use the service on a trusted network.
+
+The Android app expects protocol `nixdeck-discovery-v1` and the same JSON fields: `protocol`, `name`, `hostname`, and `port`.
+
+## Configure command scripts
+
+Each key is the command name shown in Android. Each value is a shell script string. On NixOS, define scripts in `services.nixdeck.commands` and rebuild the host. For a manually launched service, edit `commands.json` in the service's working directory and use `\n` for line breaks.
 
 ```json
 {
@@ -172,11 +178,9 @@ For a manually launched service, use a JSON object in `commands.json`. Each key 
 }
 ```
 
-Tapping a command name in the app runs its entire script in one `/bin/sh` process as the Linux service user, with a 30-second timeout. Single-line strings such as `"date"` also work. Use `nixdeck logs` to view script stdout and stderr or `nixdeck logs -f` to follow them. With `nixdeck run`, script output appears in the current terminal. Override the paths with `NIXDECK_COMMANDS_FILE` and `NIXDECK_TOKENS_FILE` if needed.
+Swipe down on the device's detail screen in Android to reload the command list. Tapping a name runs the entire script in one `/bin/sh` process as the Linux service user, with a 30-second timeout. Single-line strings such as `"date"` also work. Every paired phone can run the configured scripts and built-in power actions.
 
-Use **Unpair** in Android to revoke that phone's token on Linux and remove the saved token from the phone. Paired phones can run the built-in power actions and every command in this file with the Linux service user's permissions. Pairing and command traffic currently uses plain HTTP on the local network, so use the service only on a trusted Wi-Fi network and include only commands you are willing to run from the phone.
-
-The Android app expects protocol `nixdeck-discovery-v1` and the same JSON fields: `protocol`, `name`, `hostname`, and `port`.
+Use `nixdeck logs` to view script stdout and stderr or `nixdeck logs -f` to follow them. With `nixdeck run`, script output appears in the current terminal. Set `NIXDECK_COMMANDS_FILE` to load scripts from another file or `NIXDECK_TOKENS_FILE` to store tokens in another location.
 
 ## Laptop battery reporting
 
@@ -201,5 +205,5 @@ updating only Android cannot add battery data to an older service.
 Run `cargo test --locked` for unit checks. After `cargo build --locked`, run
 `python3 -m unittest discover -s tests -p test_service.py` for HTTP checks of
 pairing notifications, rate limiting, authentication, default power commands,
-custom overrides, and multi-line scripts. The HTTP test uses harmless replacements for power actions
-and a temporary notification helper; it never shuts down or suspends the host.
+custom overrides, and multi-line scripts. The HTTP test uses harmless replacements
+for power actions and a temporary notification helper.

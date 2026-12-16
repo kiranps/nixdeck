@@ -10,7 +10,9 @@ and migrate its pairing token to the new address. Older saved entries merge on
 first discovery using the MAC, endpoint, or hostname; distinct device IDs remain
 separate even if two computers share a hostname or reuse an IP address.
 
-Select **Pair device** to request a Linux desktop notification, then enter its six-digit code. If the notification cannot be shown, run `nixdeck pair` on Linux and enter the code printed in the terminal. The app saves the pairing token on the phone, displays the built-in Shutdown and Sleep controls in a full-width two-column icon row plus command names from the Linux `commands.json` file, and runs a configured command when you tap its button. Linux discards command output. Select **Remove device** to delete the saved device and pairing token from the phone, even when offline. When the device is online, the app also attempts to revoke the token on Linux. Removing an offline device does not revoke its token on Linux. A later network scan can discover the device again.
+Select **Pair device** to request a Linux desktop notification, then enter its six-digit code. If the notification cannot be shown, run `nixdeck pair` on Linux and enter the code printed in the terminal. The app saves the pairing token and displays buttons for Shutdown, Sleep, and each command configured on the host. Tap a button to run its script. View the script's output on Linux with `nixdeck logs` or in the terminal where you started the service. [Configure command scripts](../server/README.md#configure-command-scripts)
+
+Select **Remove device** to delete the saved device and pairing token from the phone, even when offline. When the device is online, the app also attempts to revoke the token on Linux. Removing an offline device does not revoke its token on Linux. A later network scan can discover the device again.
 
 Paired phones can run all commands configured on Linux as the Linux service user. The service uses plain HTTP on the local network. Use it only on a trusted Wi-Fi network and configure only commands you are willing to run from the phone.
 
